@@ -34,30 +34,38 @@ class AccountError(Exception):
     """Базовая ошибка операции с аккаунтом."""
 
     status_code = 400
+    # Машинный код причины (одно место на оба пути регистрации). Нужен, потому
+    # что транспорт отдаёт по коду ответа один и тот же 403 на разные причины
+    # (инвайт не введён / инвайт неверный), и клиент не может их различить.
+    code = "invalid_request"
 
 
 class InviteRequired(AccountError):
     """Регистрация закрыта инвайт-кодом, а код не пришёл."""
 
     status_code = 403
+    code = "invite_required"
 
 
 class InviteInvalid(AccountError):
     """Инвайт-код не совпал."""
 
     status_code = 403
+    code = "invalid_invite"
 
 
 class LoginTaken(AccountError):
     """Логин уже занят (включая зарезервированные логины владельца)."""
 
     status_code = 409
+    code = "login_taken"
 
 
 class AccountInactive(AccountError):
     """Аккаунт отключён."""
 
     status_code = 403
+    code = "invalid_credentials"
 
 
 def normalize_login(login: str) -> str:

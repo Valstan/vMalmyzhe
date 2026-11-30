@@ -202,6 +202,55 @@ async def test_internal_register_is_open_without_invite_code(client, monkeypatch
     assert resp.status_code == 200
 
 
+async def test_internal_register_reports_machine_code_of_the_reason(client, monkeypatch):
+    """Отказ несёт машинный код ПРИЧИНЫ, а не только HTTP-код.
+
+    «Инвайт не введён» и «инвайт неверный» — оба 403: по коду ответа их не
+    различить, и портал показывал человеку «Неверный инвайт-код.» даже когда
+    код просто не был введён. Теперь в теле отказа есть ``code`` причины.
+    """
+    monkeypatch.setenv("ESA_INVITE_CODE", "код-из-кармана")
+
+    without_code = await client.post(
+        "/internal/auth/register",
+        json={"login": "novichok", "password": "длинный-пароль"},
+        headers=INTERNAL_HEADERS,
+    )
+    assert without_code.status_code == 403
+    assert without_code.json()["code"] == "invite_required"
+
+    wrong_code = await client.post(
+        "/internal/auth/register",
+        json={"login": "novichok2", "password": "длинный-пароль", "invite_code": "не тот"},
+        headers=INTERNAL_HEADERS,
+    )
+    assert wrong_code.status_code == 403
+    assert wrong_code.json()["code"] == "invalid_invite"
+
+
+async def test_internal_register_reports_login_taken_code(client, make_user):
+    """Занятый логин — код ``login_taken`` (и по HTTP-статусу 409)."""
+    await make_user(login="zanyat")
+    resp = await client.post(
+        "/internal/auth/register",
+        json={"login": "zanyat", "password": "длинный-пароль"},
+        headers=INTERNAL_HEADERS,
+    )
+    assert resp.status_code == 409
+    assert resp.json()["code"] == "login_taken"
+
+
+async def test_public_register_reports_machine_code_too(client, monkeypatch):
+    """Публичный путь регистрации отдаёт тот же код причины (одно правило)."""
+    monkeypatch.setenv("ESA_INVITE_CODE", "код-из-кармана")
+    resp = await client.post(
+        "/api/auth/register",
+        json={"login": "novichok", "password": "длинный-пароль"},
+    )
+    assert resp.status_code == 403
+    assert resp.json()["code"] == "invite_required"
+
+
 # ---------------------------------------------------------------------------
 # /internal/auth/me
 # ---------------------------------------------------------------------------

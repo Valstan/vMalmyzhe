@@ -39,10 +39,26 @@ describe('конфигурация внутреннего API', () => {
   })
 
   it('имя cookie сессии ЕСА задаётся env, по умолчанию — setka_session', () => {
+    vi.stubEnv('ESA_SESSION_COOKIE', '')
     vi.stubEnv('ESA_SESSION_COOKIE_NAME', '')
     expect(esaSessionCookieName()).toBe('setka_session')
     vi.stubEnv('ESA_SESSION_COOKIE_NAME', 'other')
     expect(esaSessionCookieName()).toBe('other')
+  })
+
+  it('имя cookie: каноническая ESA_SESSION_COOKIE важнее старой ESA_SESSION_COOKIE_NAME', () => {
+    // Сервис ЕСА читает ESA_SESSION_COOKIE, портал раньше — только
+    // ESA_SESSION_COOKIE_NAME: переименование на одной стороне тихо ломало
+    // вход на другой. Теперь приоритет у канонического имени.
+    vi.stubEnv('ESA_SESSION_COOKIE', 'esa_zone')
+    vi.stubEnv('ESA_SESSION_COOKIE_NAME', 'legacy_name')
+    expect(esaSessionCookieName()).toBe('esa_zone')
+  })
+
+  it('имя cookie: старая ESA_SESSION_COOKIE_NAME осталась запасной', () => {
+    vi.stubEnv('ESA_SESSION_COOKIE', '')
+    vi.stubEnv('ESA_SESSION_COOKIE_NAME', 'legacy_name')
+    expect(esaSessionCookieName()).toBe('legacy_name')
   })
 })
 
@@ -108,6 +124,25 @@ describe('вход и регистрация', () => {
 
     const res = await esaLogin('ivan', 'password123')
     expect(res).toEqual({ ok: false, status: 0, code: 'unavailable' })
+  })
+
+  it('сетевой сбой попадает в журнал — ошибка не глотается молча', async () => {
+    // Раньше `catch { return null }` оставлял «вход недоступен» без единой
+    // строчки в журнале: ломаться могло что угодно (сервис не поднялся, сеть,
+    // таймаут), а следов не оставалось.
+    vi.stubEnv('ESA_INTERNAL_URL', 'http://127.0.0.1:8010')
+    vi.stubEnv('ESA_INTERNAL_TOKEN', 'shared')
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new Error('ECONNREFUSED')))
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    await esaLogin('ivan', 'password123')
+
+    expect(spy).toHaveBeenCalled()
+    const logged = spy.mock.calls.map((call) => String(call[0])).join(' ')
+    expect(logged).toContain('/internal/auth/login')
+    expect(logged).toContain('ECONNREFUSED')
+    // Секреты в журнал не попадают.
+    expect(logged).not.toContain('shared')
   })
 
   it('регистрация передаёт инвайт-код, только если он введён', async () => {

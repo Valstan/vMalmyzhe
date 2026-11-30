@@ -45,6 +45,7 @@ from ..config import (
 )
 from ..db import session_scope
 from ..services_catalog import get_services
+from ._errors import account_error_response
 
 logger = logging.getLogger(__name__)
 _audit = logging.getLogger("esa.audit")
@@ -167,7 +168,9 @@ async def internal_register(request: Request, body: InternalRegisterIn):
             )
             payload = _auth_response(user)
     except AccountError as e:
-        raise HTTPException(status_code=e.status_code, detail=str(e))
+        # Отказ с машинным кодом причины: «инвайт не введён» и «инвайт
+        # неверный» — оба 403, но человеку нужен разный текст (см. _errors.py).
+        return account_error_response(e)
     _audit.info("internal: register ok login=%s sub=%s", user.login, user.sub)
     return payload
 
