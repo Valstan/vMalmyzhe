@@ -93,7 +93,11 @@ def sign_oauth_state(payload: Dict[str, Any], *, _now: Optional[float] = None) -
 
 
 def verify_oauth_state(blob: str, *, _now: Optional[float] = None) -> Optional[Dict[str, Any]]:
-    """Разобрать state-blob: подпись валидна и не протухла → payload, иначе None."""
+    """Разобрать state-blob: подпись валидна и не протухла → payload, иначе None.
+
+    Срок — «включительно»: ``exp`` это момент, в который blob УЖЕ мёртв
+    (та же граница, что у сессионного токена в ``app/auth.py``).
+    """
     try:
         body_b64, sig_b64 = blob.split(".")
         expected = hmac.new(_secret(), body_b64.encode(), hashlib.sha256).digest()
@@ -101,7 +105,7 @@ def verify_oauth_state(blob: str, *, _now: Optional[float] = None) -> Optional[D
             return None
         payload = json.loads(_b64d(body_b64))
         now = time.time() if _now is None else _now
-        if int(payload.get("exp", 0)) < now:
+        if int(payload.get("exp", 0)) <= now:
             return None
         return payload
     except (ValueError, TypeError, json.JSONDecodeError):
@@ -164,11 +168,16 @@ def safe_next(next_url: Optional[str]) -> str:
     выводится из домена сессионной куки: возврат разрешён ровно туда, где
     наша сессия и так действует. Любой чужой хост, схема кроме http/https,
     протокол-относительный ``//evil`` — отбрасываются в дефолт.
+
+    Обратный слэш (``/\\evil``) — для браузера то же самое, что ``//evil``:
+    он считает обратный слэш разделителем, и ``Location: /\\evil.example``
+    уводит человека на чужой дом. Поэтому путь с обратным слэшем отбрасывается
+    наравне с протокол-относительным.
     """
     fallback = get_default_landing()
     if not next_url:
         return fallback
-    if next_url.startswith("/") and not next_url.startswith("//"):
+    if next_url.startswith("/") and not next_url.startswith("//") and "\\" not in next_url:
         return next_url
     if next_url.startswith("http://") or next_url.startswith("https://"):
         from urllib.parse import urlsplit
@@ -191,12 +200,16 @@ def absolutize_next(next_url: Optional[str], origin_host: Optional[str]) -> str:
 
     Хост не из нашей куки-зоны → оставляем путь относительным: деградация к
     прежнему поведению, а не открытый редирект.
+
+    Обратный слэш в пути (``/\\evil``) — браузер считает его разделителем,
+    как прямой: такой путь уводит на чужой дом, поэтому он отбрасывается
+    наравне с протокол-относительным.
     """
     if next_url and (next_url.startswith("http://") or next_url.startswith("https://")):
         return safe_next(next_url)
     fallback = get_default_landing()
     path = next_url if (next_url and next_url.startswith("/")) else fallback
-    if path.startswith("//"):
+    if path.startswith("//") or "\\" in path:
         path = fallback
     if origin_host and _host_shares_session(origin_host):
         return f"https://{origin_host.strip().rstrip('.')}{path}"

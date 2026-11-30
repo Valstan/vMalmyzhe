@@ -33,16 +33,16 @@ class FixedWindowLimiter:
         self.per_minute = per_minute
         self.per_day = per_day
         self._lock = threading.Lock()
-        # ключ → (окно_начало, счётчик)
-        self._counters: Dict[str, Tuple[float, int]] = {}
+        # ключ → (окно_начало, счётчик, окно)
+        self._counters: Dict[str, Tuple[float, int, int]] = {}
 
     def _consume(self, key: str, window: int, limit: int, now: float) -> Tuple[bool, int]:
-        start, count = self._counters.get(key, (0.0, 0))
+        start, count, _window = self._counters.get(key, (0.0, 0, window))
         if now - start >= window:
             start, count = now, 0
         if count >= limit:
             return False, int(window - (now - start)) + 1
-        self._counters[key] = (start, count + 1)
+        self._counters[key] = (start, count + 1, window)
         return True, 0
 
     def check(self, bucket: str, ip: str, now: Optional[float] = None) -> Tuple[bool, int]:
@@ -62,10 +62,27 @@ class FixedWindowLimiter:
             return True, 0
 
     def _prune(self, now: float) -> None:
-        """Выбросить истёкшие окна (память не должна расти вечно)."""
+        """Выбросить истёкшие окна (память не должна расти вечно).
+
+        Порог — по СВОЕМУ окну: минутный счётчик протухает через минуту,
+        суточный — через сутки. Прежний порог был один на все счётчики (сутки),
+        и минутные окна не вычищались НИКОГДА: по каждому новому IP в памяти
+        оставалась запись навсегда, а счётчиков было по два на пару «корзина-IP».
+
+        На решения лимита это не влияет: протухший счётчик и так сбрасывается
+        при следующем обращении к нему (см. ``_consume``) — то же самое, что
+        удалить его заранее.
+
+        Обход по всем счётчикам — только когда их стало много: на горячем пути
+        (authorize/token) лишний проход по тысячам записей не нужен.
+        """
         if len(self._counters) < 2048:
             return
-        stale = [key for key, (start, _count) in self._counters.items() if now - start >= DAY]
+        stale = [
+            key
+            for key, (start, _count, window) in self._counters.items()
+            if now - start >= window
+        ]
         for key in stale:
             self._counters.pop(key, None)
 

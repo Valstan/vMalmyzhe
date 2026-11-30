@@ -49,7 +49,7 @@
 | **Портал** | `web/` | Next + Payload: фронт, админка, REST/GraphQL API, ingest | Фронт и админка — один процесс |
 | Коллекции | `web/src/collections/` | `Users`, `Media`, `Pages`, `Posts`, `Sections`, `Banners` | Схема контента |
 | Глобалы | `web/src/globals/` | `HomeContent`, `SiteHeader`, `SiteFooter` | Тексты главной, шапка, подвал |
-| Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,oidc,session,errors}`, `ingest`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `RichText`, `format`, `safeRevalidate`, `withRetry`, `secretsVault`, `site`, `portal`, `securityHeaders.mjs` | Общий стек веба |
+| Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,nextPath,oidc,session,errors}`, `ingest`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `RichText`, `format`, `safeRevalidate`, `withRetry`, `secretsVault`, `site`, `portal`, `securityHeaders.mjs` | Общий стек веба |
 | Хуки | `web/src/hooks/` | `revalidateSiteContent`, `revalidatePost`, `revalidatePageDoc`, `revalidatePortal`, `populatePublishedAt` | ISR-ревалидация и даты |
 | API-маршруты | `web/src/app/api/` | вход (`start`, `callback`, `logout`, `me`, `password`, `vk-return`), `ingest/posts`, `banners/[id]/click` | Наш API (не Payload) |
 | Миграции | `web/src/migrations/` | Снапшоты схемы Payload (`*.ts` + `.sql`) | Схема БД на проде |
@@ -114,6 +114,7 @@
 | Статические страницы | `web/src/app/(frontend)/pages/[slug]/page.tsx` |
 | Поиск | `web/src/app/(frontend)/search/page.tsx` |
 | Вход на портале | `web/src/app/(frontend)/login/page.tsx` + `web/src/app/api/auth/*` |
+| Гард возврата (open-redirect) | `web/src/lib/auth/nextPath.ts` — **одно правило на все входы** (OIDC, пароль, ВК) |
 | Каталог сервисов | `web/src/app/(frontend)/services/page.tsx` |
 | Админка | `web/src/app/(payload)/admin/**` |
 | Схема контента | `web/src/payload.config.ts` → `collections/`, `globals/` |

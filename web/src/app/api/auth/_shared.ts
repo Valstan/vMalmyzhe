@@ -2,9 +2,12 @@ import { NextResponse } from 'next/server'
 
 import type { EsaConfig } from '../../../lib/auth/esa'
 import { ESA_SECRET_NAME, getEsaConfig } from '../../../lib/auth/esa'
+import type { ResidentSession } from '../../../lib/auth/session'
 import {
   SESSION_COOKIE,
   SESSION_COOKIE_ATTRS,
+  SESSION_MAX_AGE_S,
+  sealSession,
 } from '../../../lib/auth/session'
 import { ensureSecret } from '../../../lib/secretsVault'
 
@@ -38,4 +41,18 @@ export const clearTxCookie = (res: NextResponse): void => {
 // переживёт «Выйти» (письмо brain 05.09).
 export const clearSessionCookie = (res: NextResponse): void => {
   res.cookies.set(SESSION_COOKIE, '', { ...SESSION_COOKIE_ATTRS, maxAge: 0 })
+}
+
+// Ставим сессию портала. Общее для входа по паролю и возврата из ВК-входа:
+// обе половины заканчиваются ровно этим — подпись PAYLOAD_SECRET'ом, `__Host-`
+// cookie с теми же атрибутами, что и при гашении, и тем же сроком.
+export const setPortalSessionCookie = (
+  res: NextResponse,
+  session: ResidentSession,
+  secret: string,
+): void => {
+  res.cookies.set(SESSION_COOKIE, sealSession(session, secret), {
+    ...SESSION_COOKIE_ATTRS,
+    maxAge: SESSION_MAX_AGE_S,
+  })
 }

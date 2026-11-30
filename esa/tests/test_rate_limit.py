@@ -60,3 +60,29 @@ def test_default_limits_match_legacy_values():
 
     assert get_rate_per_min() == 30
     assert get_rate_per_day() == 2000
+
+
+def test_stale_minute_counters_are_pruned():
+    """Минутные счётчики вычищаются — память процесса не растёт вечно.
+
+    Порог подчистки — 2048 записей; дальше протухшие окна уходят. Протухшим
+    считается счётчик, окно которого прошло: минутный — через минуту, суточный
+    — через сутки. Прежде порог был один на все (сутки), и минутные счётчики
+    не вычищались никогда: на каждый новый IP оставалась запись навсегда.
+    """
+    limiter = FixedWindowLimiter(per_minute=100, per_day=100)
+    now = 1_000_000.0
+    for i in range(2100):
+        limiter.check("authorize", f"10.0.0.{i}", now=now)
+
+    minute_keys = [key for key in limiter._counters if key.startswith("m:")]
+    assert len(minute_keys) == 2100
+
+    # Через две минуты минутные окна истекли — их счётчики больше не нужны.
+    limiter.check("authorize", "10.0.1.1", now=now + 121)
+    minute_keys = [key for key in limiter._counters if key.startswith("m:")]
+    assert len(minute_keys) < 2100
+
+    # Суточные окна ещё живы — их счётчики остаются на месте.
+    day_keys = [key for key in limiter._counters if key.startswith("d:")]
+    assert len(day_keys) == 2101

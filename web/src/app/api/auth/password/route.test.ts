@@ -1,0 +1,97 @@
+import { NextRequest } from 'next/server'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+import { POST } from './route'
+
+// POST /api/auth/password — вход по паролю и регистрация.
+//
+// Тесты закрывают два дефекта, найденных при обслуживании контура входа:
+//   1) open-redirect: `next` вида '/\evil.example' уводил человека на чужой
+//      дом (браузер читает обратный слэш как разделитель, как прямой);
+//   2) падение на отказе: без NEXT_PUBLIC_SERVER_URL фолбэк базы редиректа
+//      был строкой '/' — `new URL(path, '/')` бросает, и отказ отдавал 500.
+
+const ESA_USER = {
+  sub: '11111111-1111-1111-1111-111111111111',
+  login: 'ivan',
+  email: 'ivan@example.com',
+  email_verified: true,
+  display_name: 'Иван',
+  role: 'radar',
+}
+
+const ESA_SESSION = {
+  name: 'setka_session',
+  value: 'esa-token',
+  domain: '.example.com',
+  path: '/',
+  secure: true,
+  max_age: 3600,
+}
+
+const post = (fields: Record<string, string>, origin = 'https://portal.example'): NextRequest => {
+  const form = new FormData()
+  for (const [key, value] of Object.entries(fields)) form.set(key, value)
+  return new NextRequest(`${origin}/api/auth/password`, { method: 'POST', body: form })
+}
+
+describe('POST /api/auth/password', () => {
+  beforeEach(() => {
+    vi.stubEnv('ESA_INTERNAL_URL', 'http://127.0.0.1:9')
+    vi.stubEnv('ESA_INTERNAL_TOKEN', 'internal-token')
+    vi.stubEnv('PAYLOAD_SECRET', 'payload-secret')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ ok: true, user: ESA_USER, session: ESA_SESSION }), {
+            status: 200,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    )
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.unstubAllEnvs()
+  })
+
+  it('обычный вход возвращает на запрошенный путь', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', 'https://portal.example')
+    const res = await POST(post({ login: 'ivan', password: 'long-password', next: '/news' }))
+
+    expect(res.status).toBe(303)
+    expect(res.headers.get('location')).toBe('https://portal.example/news')
+  })
+
+  it('next с обратным слэшем не уводит на чужой дом', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', 'https://portal.example')
+    const res = await POST(
+      post({ login: 'ivan', password: 'long-password', next: '/\\evil.example' }),
+    )
+
+    expect(res.status).toBe(303)
+    const location = res.headers.get('location') ?? ''
+    expect(location.startsWith('https://portal.example/')).toBe(true)
+    expect(new URL(location).host).toBe('portal.example')
+  })
+
+  it('без NEXT_PUBLIC_SERVER_URL отказ — редирект на страницу входа, а не 500', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', undefined)
+    const res = await POST(post({ login: 'x', password: 'short' }))
+
+    expect(res.status).toBe(303)
+    expect(res.headers.get('location')).toBe(
+      'https://portal.example/login?error=invalid_request',
+    )
+  })
+
+  it('без NEXT_PUBLIC_SERVER_URL успешный вход — редирект на origin запроса', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', undefined)
+    const res = await POST(post({ login: 'ivan', password: 'long-password', next: '/news' }))
+
+    expect(res.status).toBe(303)
+    expect(res.headers.get('location')).toBe('https://portal.example/news')
+  })
+})

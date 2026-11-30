@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 
 import { authErrorText } from '../../../lib/auth/errors'
 import { esaPublicUrl } from '../../../lib/auth/esaInternal'
+import { sanitizeNextPath } from '../../../lib/auth/nextPath'
 import { SITE_URL } from '../../../lib/site'
 
 // Вход в экосистему вМалмыже.рф — страница портала.
@@ -28,7 +29,9 @@ export default async function LoginPage({ searchParams }: Args) {
   const sp = await searchParams
   const register = sp.mode === 'register'
   const error = authErrorText(sp.error ?? null)
-  const next = sp.next && sp.next.startsWith('/') && !sp.next.startsWith('//') ? sp.next : '/'
+  // Гард возврата — тот же, что и в маршрутах входа (`lib/auth/nextPath.ts`):
+  // правило одно на страницу, парольный вход и возврат из ВК.
+  const next = sanitizeNextPath(sp.next) ?? '/'
   const esaUrl = esaPublicUrl()
   const vkHref = esaUrl
     ? `${esaUrl}/auth/vk/login?next=${encodeURIComponent(`${SITE_URL}/api/auth/vk-return?next=${encodeURIComponent(next)}`)}`

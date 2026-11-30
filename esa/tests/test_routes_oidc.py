@@ -481,3 +481,35 @@ async def test_register_endpoint_validates_input(client, payload):
     """Регистрация проверяет логин и пароль."""
     resp = await client.post("/api/auth/register", json=payload)
     assert resp.status_code == 422  # стандартный ответ FastAPI по валидации тела
+
+
+async def test_register_endpoint_enforces_invite_code(client, monkeypatch):
+    """Публичная регистрация требует инвайт-код, если он задан.
+
+    Проверку делает register_user (app/accounts.py) — правило одно на оба пути
+    регистрации. Дублировать его в маршруте было значило проверять код дважды
+    и рисковать разойтись правилами (публичный путь и внутренний).
+    """
+    monkeypatch.setenv("ESA_INVITE_CODE", "код-из-кармана")
+
+    without_code = await client.post(
+        "/api/auth/register", json={"login": "novichok", "password": "длинный-пароль"}
+    )
+    assert without_code.status_code == 403
+
+    wrong_code = await client.post(
+        "/api/auth/register",
+        json={"login": "novichok", "password": "длинный-пароль", "invite_code": "не тот"},
+    )
+    assert wrong_code.status_code == 403
+
+    ok = await client.post(
+        "/api/auth/register",
+        json={
+            "login": "novichok",
+            "password": "длинный-пароль",
+            "invite_code": "код-из-кармана",
+        },
+    )
+    assert ok.status_code == 200
+    assert ok.json()["ok"] is True

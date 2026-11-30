@@ -3,12 +3,9 @@ import { NextResponse } from 'next/server'
 
 import { esaLogin, esaRegister } from '../../../../lib/auth/esaInternal'
 import type { EsaSessionCookie } from '../../../../lib/auth/esaInternal'
-import {
-  SESSION_COOKIE,
-  SESSION_COOKIE_ATTRS,
-  SESSION_MAX_AGE_S,
-  sealSession,
-} from '../../../../lib/auth/session'
+import { sanitizeNextPath } from '../../../../lib/auth/nextPath'
+import { sessionFromEsaUser } from '../../../../lib/auth/session'
+import { setPortalSessionCookie } from '../_shared'
 
 // POST /api/auth/password — вход посетителя по логину и паролю, и регистрация.
 //
@@ -24,22 +21,6 @@ export const dynamic = 'force-dynamic'
 
 const LOGIN_RE = /^[a-zA-Z0-9_.-]{3,64}$/
 
-// Куда возвращать после входа: только относительный путь внутри портала.
-// `//evil` — протокол-относительный URL, его отбрасываем.
-const safeNext = (raw: string | null): string => {
-  if (!raw) return '/'
-  if (!raw.startsWith('/') || raw.startsWith('//')) return '/'
-  return raw
-}
-
-// Коды отказа едут в адрес как есть: текст пользователю даёт страница входа
-// (единое место, где живут все формулировки), детали — в лог.
-const fail = (mode: string, code: string): Response => {
-  const params = new URLSearchParams({ error: code })
-  if (mode === 'register') params.set('mode', 'register')
-  return NextResponse.redirect(new URL(`/login?${params.toString()}`, process.env.NEXT_PUBLIC_SERVER_URL || '/'), 303)
-}
-
 // Ставим cookie сессии ЕСА ровно как её описал сервис: домен зоны, Secure,
 // httpOnly. Наша подпись тут ни при чём — значение ЕСА подписала сама.
 const setEsaSessionCookie = (res: NextResponse, session: EsaSessionCookie): void => {
@@ -54,13 +35,32 @@ const setEsaSessionCookie = (res: NextResponse, session: EsaSessionCookie): void
 }
 
 export const POST = async (req: NextRequest): Promise<Response> => {
+  // Адрес для редиректов. NEXT_PUBLIC_SERVER_URL — канонический боевой домен;
+  // без него берём origin самого запроса. Прежний фолбэк ('/') был НЕ валидной
+  // базой URL: `new URL(path, '/')` бросает, и отказ входа (неверный пароль,
+  // лимит) отдавал 500 вместо редиректа на страницу входа.
+  const serverUrl = process.env.NEXT_PUBLIC_SERVER_URL || req.nextUrl.origin
+
+  // Куда возвращать после входа: только относительный путь внутри портала.
+  // Гард — общий с остальными входами (`lib/auth/nextPath.ts`): он пропускает
+  // обратный слэш ('/\evil.example'), который браузер читает как '//' и уводит
+  // человека на чужой дом.
+  //
+  // Коды отказа едут в адрес как есть: текст пользователю даёт страница входа
+  // (единое место, где живут все формулировки), детали — в лог.
+  const fail = (mode: string, code: string): Response => {
+    const params = new URLSearchParams({ error: code })
+    if (mode === 'register') params.set('mode', 'register')
+    return NextResponse.redirect(new URL(`/login?${params.toString()}`, serverUrl), 303)
+  }
+
   const form = await req.formData()
   const mode = form.get('mode') === 'register' ? 'register' : 'login'
   const login = String(form.get('login') ?? '').trim()
   const password = String(form.get('password') ?? '')
   const email = String(form.get('email') ?? '').trim()
   const inviteCode = String(form.get('inviteCode') ?? '').trim()
-  const next = safeNext(String(form.get('next') ?? ''))
+  const next = sanitizeNextPath(String(form.get('next') ?? '')) ?? '/'
 
   if (!LOGIN_RE.test(login) || password.length < 8 || password.length > 256) {
     return fail(mode, 'invalid_request')
@@ -89,20 +89,8 @@ export const POST = async (req: NextRequest): Promise<Response> => {
   }
 
   const nowS = Math.floor(Date.now() / 1000)
-  const res = NextResponse.redirect(new URL(next, process.env.NEXT_PUBLIC_SERVER_URL || '/'), 303)
-  res.cookies.set(
-    SESSION_COOKIE,
-    sealSession(
-      {
-        sub: user.sub,
-        email: user.email_verified ? user.email : null,
-        name: user.display_name || user.login,
-        exp: nowS + SESSION_MAX_AGE_S,
-      },
-      secret,
-    ),
-    { ...SESSION_COOKIE_ATTRS, maxAge: SESSION_MAX_AGE_S },
-  )
+  const res = NextResponse.redirect(new URL(next, serverUrl), 303)
+  setPortalSessionCookie(res, sessionFromEsaUser(user, nowS), secret)
   setEsaSessionCookie(res, session)
   return res
 }
