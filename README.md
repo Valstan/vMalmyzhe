@@ -1,21 +1,29 @@
 # vMalmyzhe
 
-**вМалмыже.РФ** — каркас (skeleton) сайта на стеке кластера. Контента нет: это
-пустая, развёртываемая заготовка, которую редактор наполняет позже (план —
-импорт из VK / ручное наполнение через админку).
+**вМалмыже.РФ** — районный портал Малмыжского кластера: лента новостей и
+объявлений по рубрикам, редакторская админка, вход экосистемы (ЕСА) и каталог
+сервисов. Наполнен живым контентом, публикация идёт через шлюз ВК.
 
-**Стек:** Next.js 15 + Payload CMS 3.75.0 + PostgreSQL · TypeScript · pnpm 10 (corepack).
-Язык интерфейса и контента — только русский (RU).
+**Стек:** Next.js 16.4.3 + Payload CMS 3.90.1 + PostgreSQL · TypeScript 5.7.3 ·
+pnpm 10 (corepack) · Python 3.12 + FastAPI (сервис ЕСА). Язык интерфейса и
+контента — только русский (RU).
 
-Приложение живёт в [`web/`](web/).
+> **Карта проекта — в [`docs/brain/LENS.md`](docs/brain/LENS.md):** модули, связи,
+> потоки, точки входа. Здесь — короткий вход и быстрый старт; правила проекта —
+> в [`AGENTS.md`](AGENTS.md), порядок работы с заданиями — в
+> [`docs/brain/INTAKE.md`](docs/brain/INTAKE.md).
 
-## Что внутри каркаса
+## Что внутри
 
-Коллекции: `Users`, `Media`, `Pages` (статические страницы), `Posts` (новости).
-Глобалы: `SiteHeader`, `SiteFooter`, `HomeContent` (тексты главной).
-Фронт: главная (рендерит тексты + последние новости), `pages/[slug]`,
-лента новостей `news` + `news/[slug]`, корневой layout с шапкой/подвалом.
-Стиль — нейтральный, без оформления (декор/тема не переносились из донора).
+**Портал** (`web/`): Next + Payload. Коллекции `Users`, `Media`, `Pages`, `Posts`,
+`Sections`, `Banners`; глобалы `SiteHeader`, `SiteFooter`, `HomeContent`. Фронт:
+главная, `pages/[slug]`, лента новостей `news` (+ постранично, по рубрикам, по
+слагу), поиск, `login`, `services`, `sitemap`, `rss.xml`, `llms.txt`.
+
+**ЕСА** (`esa/`): единый вход экосистемы — OIDC-провайдер, страница входа,
+каталог сервисов, внутренний API для портала.
+
+Стиль — «тёплый городской вестник» (токены: `design/inbox/2026-07-30/`).
 
 ## Быстрый старт (локально)
 
@@ -32,9 +40,14 @@ corepack pnpm -C web dev            # http://localhost:3004  ·  админка 
 
 | Путь | Что |
 |---|---|
-| [`web/`](web/) | Next + Payload приложение (коллекции, фронт, админка) |
-| [`.github/workflows/`](.github/workflows/) | CI: `deploy-prod.yml`, `apply-migration.yml` |
-| [`deploy/`](deploy/) | `vmalmyzhe.service` — systemd-юнит прод-сервера |
+| [`web/`](web/) | Next + Payload приложение (коллекции, фронт, админка, ingest) |
+| [`esa/`](esa/) | ЕСА — единый вход экосистемы (FastAPI, OIDC, каталог сервисов) |
+| [`deploy/`](deploy/) | systemd-юниты и nginx-конфиги прод-сервера |
+| [`scripts/`](scripts/) | выгрузка и импорт новостей из ВК |
+| [`design/`](design/) | бриф, дизайн-токены, скриншоты |
+| [`docs/`](docs/) | `SESSION_HANDOFF.md` (состояние), `PUBLISHING.md`, `ESA_MOVE.md`, [`brain/`](docs/brain/) (система мозга проекта) |
+| [`mailbox/to-brain/`](mailbox/to-brain/) | письма Мозгу (переносимые находки) |
+| [`.github/workflows/`](.github/workflows/) | CI: гейты, `deploy-prod.yml`, `deploy-esa.yml`, `apply-migration.yml` |
 
 ## Деплой (кратко)
 
