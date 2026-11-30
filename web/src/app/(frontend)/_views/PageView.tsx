@@ -4,6 +4,7 @@ import { getPayload } from 'payload'
 import { notFound } from 'next/navigation'
 
 import { SITE_NAME } from '../../../lib/site'
+import { decodeSlugParam } from '../../../lib/slugParam'
 import { degraded, withRetry } from '../../../lib/withRetry'
 import { metaDescription } from '../../../lib/lexicalText'
 import { RichText } from '../../../lib/RichText'
@@ -28,7 +29,15 @@ async function getPage(slug: string): Promise<PageDoc | null> {
 
 export async function pageMeta(slug: string): Promise<Metadata> {
   try {
-    const page = await getPage(slug)
+    // Сегмент пути приходит percent-экранированным, и декодировать его надо
+    // ОДИНАКОВО с телом страницы. Раньше метаданные искали страницу по сырому
+    // параметру, а тело — по декодированному: для страницы с кириллическим
+    // slug метаданные не находились вовсе (пустые title/description и НИКАКОГО
+    // canonical — ровно тот дубль, который чинили 31.10). Битая
+    // экранировка — «такой страницы нет», а не падение (раньше был 500).
+    const decoded = decodeSlugParam(slug)
+    if (!decoded) return {}
+    const page = await getPage(decoded)
     if (!page) return {}
     // Description из первого абзаца — иначе страница наследует общий SITE_DESC
     // и Вебмастер видит дубли (замечание 29.09, D-088 п.3). Пусто — явный
@@ -37,7 +46,10 @@ export async function pageMeta(slug: string): Promise<Metadata> {
       title: page.title || SITE_NAME,
       description: metaDescription(page.content),
       // Свой адрес: без него страница объявляла канонической главную (31.10).
-      alternates: { canonical: `/pages/${encodeURIComponent(slug)}` },
+      // Кодируем ДЕКОДИРОВАННЫЙ slug: параметр приходит уже закодированным,
+      // и encodeURIComponent поверх давал двойное экранирование ('%25D0%BF…')
+      // — канонический адрес вёл бы в никуда.
+      alternates: { canonical: `/pages/${encodeURIComponent(decoded)}` },
     }
   } catch (err) {
     return degraded('PageView/pageMeta', {}, err)
@@ -47,7 +59,9 @@ export async function pageMeta(slug: string): Promise<Metadata> {
 export async function PageView({ slug }: { slug: string }) {
   // Сбой чтения пробрасываем (не кэшируем ложный 404 под ISR); реальное
   // отсутствие → notFound().
-  const page = await getPage(decodeURIComponent(slug))
+  const decoded = decodeSlugParam(slug)
+  if (!decoded) notFound()
+  const page = await getPage(decoded)
   if (!page) notFound()
 
   return (

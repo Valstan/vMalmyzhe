@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 
 import { getSectionBySlug } from '../../../../../lib/portal'
+import { decodeSlugParam } from '../../../../../lib/slugParam'
 import { NewsView } from '../../../_views/NewsView'
 
 // Страница рубрики: /news/section/[slug] (M1). Статичный сегмент section
@@ -16,7 +17,11 @@ export default async function SectionPage({ params }: Args) {
 
 export async function generateMetadata({ params }: Args): Promise<Metadata> {
   const { slug } = await params
-  const section = await getSectionBySlug(decodeURIComponent(slug))
+  // Тот же декод, что и в теле страницы (одно правило — lib/slugParam):
+  // иначе рубрика с кириллическим slug не находилась и метаданных не было.
+  const decoded = decodeSlugParam(slug)
+  if (!decoded) return {}
+  const section = await getSectionBySlug(decoded)
   if (!section) return {}
   return {
     title: section.title,

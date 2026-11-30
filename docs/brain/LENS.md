@@ -49,7 +49,7 @@
 | **Портал** | `web/` | Next + Payload: фронт, админка, REST/GraphQL API, ingest | Фронт и админка — один процесс |
 | Коллекции | `web/src/collections/` | `Users`, `Media`, `Pages`, `Posts`, `Sections`, `Banners` | Схема контента |
 | Глобалы | `web/src/globals/` | `HomeContent`, `SiteHeader`, `SiteFooter` | Тексты главной, шапка, подвал |
-| Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,nextPath,oidc,session,errors}`, `ingest`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `RichText`, `format`, `safeRevalidate`, `withRetry`, `secretsVault`, `site`, `portal`, `securityHeaders.mjs` | Общий стек веба |
+| Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,nextPath,oidc,session,errors}`, `ingest`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `RichText`, `format`, `safeRevalidate`, `withRetry`, `secretsVault`, `site`, `portal`, `slugParam`, `bannerLink`, `securityHeaders.mjs` | Общий стек веба |
 | Хуки | `web/src/hooks/` | `revalidateSiteContent`, `revalidatePost`, `revalidatePageDoc`, `revalidatePortal`, `populatePublishedAt` | ISR-ревалидация и даты |
 | API-маршруты | `web/src/app/api/` | вход (`start`, `callback`, `logout`, `me`, `password`, `vk-return`), `ingest/posts`, `banners/[id]/click` | Наш API (не Payload) |
 | Миграции | `web/src/migrations/` | Снапшоты схемы Payload (`*.ts` + `.sql`) | Схема БД на проде |
@@ -115,6 +115,8 @@
 | Поиск | `web/src/app/(frontend)/search/page.tsx` |
 | Вход на портале | `web/src/app/(frontend)/login/page.tsx` + `web/src/app/api/auth/*` |
 | Гард возврата (open-redirect) | `web/src/lib/auth/nextPath.ts` — **одно правило на все входы** (OIDC, пароль, ВК) |
+| Декодирование slug-параметра | `web/src/lib/slugParam.ts` — **одно правило на все страницы** (Next не декодирует путь; битая экранировка — 404, а не 500) |
+| Ссылка баннера (куда ведёт клик) | `web/src/lib/bannerLink.ts` — путь от корня или полный http(s)-адрес; непригодная ссылка — 404 |
 | Каталог сервисов | `web/src/app/(frontend)/services/page.tsx` |
 | Админка | `web/src/app/(payload)/admin/**` |
 | Схема контента | `web/src/payload.config.ts` → `collections/`, `globals/` |

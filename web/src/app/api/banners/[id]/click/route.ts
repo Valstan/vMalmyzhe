@@ -1,6 +1,8 @@
 import { getPayload } from 'payload'
 import { NextResponse } from 'next/server'
 import config from '../../../../../payload.config'
+import { bannerTargetUrl } from '../../../../../lib/bannerLink'
+import { SITE_URL } from '../../../../../lib/site'
 
 // Клик по баннеру: инкремент счётчика + redirect на целевую ссылку
 // (news-portal-concept §5 — счётчик сразу, аналитика показов позже).
@@ -37,5 +39,14 @@ export async function GET(
   }
 
   // Открытый redirect наружу не даём: ведём только на ссылку из самого баннера.
-  return NextResponse.redirect(banner.link, 302)
+  // Ссылка вводится руками, поэтому приводим её к виду, который понимает
+  // Next: путь от корня ('/pages/reklama') собираем с базой сайта, полный
+  // http(s)-адрес оставляем как есть. Непригодная ссылка — 404 и строка в
+  // журнал: раньше относительный путь ронял клик в 500 («URL is malformed»).
+  const target = bannerTargetUrl(banner.link, SITE_URL)
+  if (!target) {
+    payload.logger.warn(`banner ${numericId}: ссылка непригодна — клик не ведёт`)
+    return NextResponse.json({ error: 'not found' }, { status: 404 })
+  }
+  return NextResponse.redirect(target, 302)
 }

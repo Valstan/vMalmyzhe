@@ -1,6 +1,7 @@
 import config from '@payload-config'
 import { getPayload } from 'payload'
 
+import { extractText } from '../../lib/lexicalText'
 import { CONTACTS, SITE_DESC, SITE_NAME, SITE_URL } from '../../lib/site'
 
 // /llms.txt — краткая карта сайта для языковых моделей (складывающийся стандарт
@@ -22,21 +23,10 @@ type PostDoc = {
 }
 
 // Первые осмысленные слова из lexical-контента — одной строкой.
-const summarize = (content: unknown, limit = 180): string => {
-  const root = (content as { root?: { children?: unknown[] } } | null)?.root
-  if (!root?.children) return ''
-  const out: string[] = []
-  const walk = (nodes: unknown[]) => {
-    for (const n of nodes as { type?: string; text?: string; children?: unknown[] }[]) {
-      if (n?.type === 'text' && n.text) out.push(n.text)
-      else if (Array.isArray(n?.children)) walk(n.children)
-      if (out.join(' ').length > limit) return
-    }
-  }
-  walk(root.children)
-  const text = out.join(' ').replace(/\s+/g, ' ').trim()
-  return text.length > limit ? `${text.slice(0, limit).trimEnd()}…` : text
-}
+// Правило «плейн-текст из lexical» одно на весь проект — lib/lexicalText
+// (там же, откуда description для метаданных и выжимка в rss.xml). Копия в
+// этом файле разъезжалась с копиями: правило обрезки разное.
+const SUMMARY_LIMIT = 180
 
 export async function GET(): Promise<Response> {
   const lines: string[] = [
@@ -82,7 +72,7 @@ export async function GET(): Promise<Response> {
         const date = (p.date || p.publishedAt || '').slice(0, 10)
         const section =
           typeof p.section === 'object' && p.section?.title ? ` · ${p.section.title}` : ''
-        const summary = summarize(p.content)
+        const summary = extractText(p.content, SUMMARY_LIMIT)
         lines.push(
           `- [${p.title ?? p.slug}](${SITE_URL}/news/${encodeURIComponent(p.slug)})` +
             ` — ${date}${section}${summary ? `. ${summary}` : ''}`,

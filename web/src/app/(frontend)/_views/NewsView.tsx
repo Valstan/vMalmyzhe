@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation'
 
 import { findPosts, getSectionBySlug, getSections, POSTS_PER_PAGE } from '../../../lib/portal'
+import { decodeSlugParam } from '../../../lib/slugParam'
 import { getFeedBanners } from '../components/BannerSlot'
 import { Pagination, PostList, SectionChips } from '../components/PostList'
 
@@ -14,7 +15,12 @@ export async function NewsView({
   sectionSlug?: string
   page?: number
 } = {}) {
-  const section = sectionSlug ? await getSectionBySlug(decodeURIComponent(sectionSlug)) : null
+  // Сегмент пути приходит percent-экранированным; декодируем сами (одно
+  // правило — lib/slugParam). Битая экранировка — «такой рубрики нет» (404),
+  // а не падение страницы (раньше был 500).
+  const decodedSlug = sectionSlug ? decodeSlugParam(sectionSlug) : null
+  if (sectionSlug && !decodedSlug) notFound()
+  const section = decodedSlug ? await getSectionBySlug(decodedSlug) : null
   if (sectionSlug && !section) notFound()
 
   const [sections, feedBanners, { docs, totalPages }] = await Promise.all([

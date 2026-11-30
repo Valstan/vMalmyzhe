@@ -9,6 +9,7 @@ import { notFound } from 'next/navigation'
 import { jsonLdHtml } from '../../../lib/jsonLd'
 import { extractText, metaDescription } from '../../../lib/lexicalText'
 import { SITE_NAME, SITE_URL } from '../../../lib/site'
+import { decodeSlugParam } from '../../../lib/slugParam'
 import { degraded, withRetry } from '../../../lib/withRetry'
 import { RichText } from '../../../lib/RichText'
 import { PostGallery } from '../components/PostGallery'
@@ -57,7 +58,11 @@ function hasInlineMedia(content: unknown): boolean {
 
 export async function postMeta(slug: string): Promise<Metadata> {
   try {
-    const post = await getPost(decodeURIComponent(slug))
+    // Сегмент пути приходит percent-экранированным; битая экранировка — это
+    // «такой новости нет», а не падение страницы (раньше был 500).
+    const decoded = decodeSlugParam(slug)
+    if (!decoded) return {}
+    const post = await getPost(decoded)
     if (!post) return {}
     const cover = typeof post.cover === 'object' && post.cover ? (post.cover as MediaDoc) : null
     const description = metaDescription(post.content)
@@ -81,7 +86,11 @@ export async function postMeta(slug: string): Promise<Metadata> {
 }
 
 export async function PostView({ slug }: { slug: string }) {
-  const post = await getPost(decodeURIComponent(slug))
+  // Битая percent-экранировка в адресе — 404, а не 500 (decodeURIComponent
+  // бросает URIError на '%' и '%zz').
+  const decoded = decodeSlugParam(slug)
+  if (!decoded) notFound()
+  const post = await getPost(decoded)
   if (!post) notFound()
 
   const cover = typeof post.cover === 'object' && post.cover ? (post.cover as MediaDoc) : null
