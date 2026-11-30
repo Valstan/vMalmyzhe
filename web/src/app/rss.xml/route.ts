@@ -1,6 +1,7 @@
 import config from '@payload-config'
 import { getPayload } from 'payload'
 
+import { extractText } from '../../lib/lexicalText'
 import { SITE_DESC, SITE_NAME, SITE_URL } from '../../lib/site'
 
 // /rss.xml — лента новостей. Нужна не столько людям, сколько машинам: агрегаторы
@@ -25,20 +26,10 @@ type PostDoc = {
   section?: { title?: string | null } | number | null
 }
 
-const plainText = (content: unknown, limit = 400): string => {
-  const root = (content as { root?: { children?: unknown[] } } | null)?.root
-  if (!root?.children) return ''
-  const out: string[] = []
-  const walk = (nodes: unknown[]) => {
-    for (const n of nodes as { type?: string; text?: string; children?: unknown[] }[]) {
-      if (n?.type === 'text' && n.text) out.push(n.text)
-      else if (Array.isArray(n?.children)) walk(n.children)
-    }
-  }
-  walk(root.children)
-  const text = out.join(' ').replace(/\s+/g, ' ').trim()
-  return text.length > limit ? `${text.slice(0, limit).trimEnd()}…` : text
-}
+// Правило «плейн-текст из lexical» одно на весь проект — lib/lexicalText
+// (там же, откуда description для метаданных). Копия в этом файле разъезжалась
+// с копией в llms.txt: правило обрезки разное.
+const RSS_TEXT_LIMIT = 400
 
 export async function GET(): Promise<Response> {
   const items: string[] = []
@@ -67,7 +58,7 @@ export async function GET(): Promise<Response> {
       <link>${escape(url)}</link>
       <guid isPermaLink="true">${escape(url)}</guid>${category}
       ${stamp ? `<pubDate>${new Date(stamp).toUTCString()}</pubDate>` : ''}
-      <description>${escape(plainText(p.content))}</description>
+      <description>${escape(extractText(p.content, RSS_TEXT_LIMIT))}</description>
     </item>`,
       )
     }

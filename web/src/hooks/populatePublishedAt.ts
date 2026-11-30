@@ -1,14 +1,28 @@
 import type { CollectionBeforeChangeHook } from 'payload'
 
-export const populatePublishedAt: CollectionBeforeChangeHook = ({ data, operation, req }) => {
-  if (operation === 'create' || operation === 'update') {
-    if (req.data && !req.data.publishedAt) {
-      return {
-        ...data,
-        publishedAt: new Date(),
-      }
-    }
-  }
-
-  return data
+// Дата публикации документа: проставляется один раз — при создании, если её
+// не задал импортёр.
+//
+// ⚠️ Раньше условие было «в запросе нет publishedAt» (`req.data`), а это
+// проверка ВХОДЯЩИХ данных, а не документа. При правке существующей новости
+// в админке поля «Дата публикации» в запросе нет — и хук ставил дату заново,
+// то есть **каждая правка новости переписывала дату публикации на «сейчас»**.
+// У новости без поля «Дата новости» это меняло и дату на карточке (в ленте
+// показывается `date || publishedAt`), то есть новость выглядела свежее, чем
+// была.
+//
+// Правило теперь: дату публикации ставим, только если её нет ни в приходящих
+// данных, ни в самом документе. Задал редактор — не трогаем; уже проставлена —
+// не перетираем.
+export const populatePublishedAt: CollectionBeforeChangeHook = ({
+  data,
+  operation,
+  originalDoc,
+}) => {
+  if (operation !== 'create' && operation !== 'update') return data
+  // Дата задана явно (в т.ч. импортёром) — не трогаем.
+  if (data.publishedAt) return data
+  // Дата уже проставлена — не перетираем её правкой.
+  if (originalDoc?.publishedAt) return data
+  return { ...data, publishedAt: new Date() }
 }
