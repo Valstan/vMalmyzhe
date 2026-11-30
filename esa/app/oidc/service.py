@@ -382,6 +382,55 @@ async def _new_refresh_token(
 # ---------------------------------------------------------------------------
 
 
+async def _revoke_family(session, family_id: str) -> None:
+    """Погасить все живые токены family (reuse-detection).
+
+    Одно место: и предъявление уже погашенного токена, и параллельный обмен
+    должны гасить family одинаково.
+    """
+    await session.execute(
+        update(OAuthRefreshToken)
+        .where(
+            OAuthRefreshToken.family_id == family_id,
+            OAuthRefreshToken.revoked_at.is_(None),
+        )
+        .values(revoked_at=_utcnow())
+    )
+    await session.commit()
+
+
+async def claim_auth_code(session, code_id: int) -> bool:
+    """Забрать одноразовый authorization code. True — код наш, False — уже забрали.
+
+    Атомарно: это ОДИН условный UPDATE (``used_at IS NULL``), а не «прочитал
+    used_at → записал used_at». Между чтением и записью два параллельных обмена
+    успевали пройти проверку, и код «одноразовый» выдавал токены дважды.
+    """
+    result = await session.execute(
+        update(OAuthAuthCode)
+        .where(OAuthAuthCode.id == code_id, OAuthAuthCode.used_at.is_(None))
+        .values(used_at=_utcnow())
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
+
+
+async def claim_refresh_token(session, token_id: int) -> bool:
+    """Погасить refresh-токен (ротация). True — погасили, False — уже погашен.
+
+    Атомарно, по той же причине, что и ``claim_auth_code``: без условного
+    UPDATE два параллельных обновления оставляли в одной family два
+    действующих токена — то есть ротация и reuse-detection теряли смысл.
+    """
+    result = await session.execute(
+        update(OAuthRefreshToken)
+        .where(OAuthRefreshToken.id == token_id, OAuthRefreshToken.revoked_at.is_(None))
+        .values(revoked_at=_utcnow())
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount == 1
+
+
 async def exchange_code(
     session,
     *,
@@ -404,7 +453,7 @@ async def exchange_code(
             "token: code REUSE detected client=%s user_id=%s", client.client_id, row.user_id
         )
         raise OidcError("invalid_grant", "authorization code already used")
-    if row.expires_at < _utcnow():
+    if row.expires_at <= _utcnow():
         raise OidcError("invalid_grant", "authorization code expired")
     if row.redirect_uri != (redirect_uri or ""):
         raise OidcError("invalid_grant", "redirect_uri mismatch")
@@ -421,7 +470,17 @@ async def exchange_code(
     if user is None or not user.is_active:
         raise OidcError("invalid_grant", "user is not active")
 
-    row.used_at = _utcnow()
+    # Одноразовость кода — АТОМАРНО (см. claim_auth_code): «прочитал used_at →
+    # записал used_at» между двумя параллельными обменами успевало пройти
+    # оба, то есть код «одноразовый» был одноразовым только без гонки.
+    if not await claim_auth_code(session, row.id):
+        audit.warning(
+            "token: code REUSE detected (concurrent exchange) client=%s user_id=%s",
+            client.client_id,
+            row.user_id,
+        )
+        raise OidcError("invalid_grant", "authorization code already used")
+
     refresh_raw = await _new_refresh_token(
         session,
         user_id=user.id,
@@ -461,15 +520,7 @@ async def refresh_grant(session, *, client: OAuthClient, raw_refresh: str) -> To
 
     if row.revoked_at is not None:
         # Reuse погашенного токена → компрометация: гасим ВСЮ family.
-        await session.execute(
-            update(OAuthRefreshToken)
-            .where(
-                OAuthRefreshToken.family_id == row.family_id,
-                OAuthRefreshToken.revoked_at.is_(None),
-            )
-            .values(revoked_at=_utcnow())
-        )
-        await session.commit()
+        await _revoke_family(session, row.family_id)
         audit.warning(
             "token: refresh REUSE — family %s revoked (client=%s user_id=%s)",
             row.family_id,
@@ -478,14 +529,30 @@ async def refresh_grant(session, *, client: OAuthClient, raw_refresh: str) -> To
         )
         raise OidcError("invalid_grant", "refresh token reuse detected; session revoked")
 
-    if row.expires_at < _utcnow():
+    if row.expires_at <= _utcnow():
         raise OidcError("invalid_grant", "refresh token expired")
 
     user = await session.get(RadarUser, row.user_id)
     if user is None or not user.is_active:
         raise OidcError("invalid_grant", "user is not active")
 
-    row.revoked_at = _utcnow()  # ротация: старый гасим, новый выдаём в той же family
+    # Ротация — АТОМАРНО (см. claim_refresh_token): «прочитал revoked_at →
+    # записал revoked_at» между двумя параллельными обновлениями успевало
+    # пройти оба, и в итоге в одной family жили два действующих refresh-токена
+    # — ровно то, от чего ротация и reuse-detection защищают. Второй
+    # параллельный запрос не гасит токен (условие ``revoked_at IS NULL``), а
+    # получает тот же отказ, что и предъявление погашенного токена: family
+    # гасится.
+    if not await claim_refresh_token(session, row.id):
+        await _revoke_family(session, row.family_id)
+        audit.warning(
+            "token: refresh REUSE (concurrent rotation) — family %s revoked (client=%s user_id=%s)",
+            row.family_id,
+            client.client_id,
+            row.user_id,
+        )
+        raise OidcError("invalid_grant", "refresh token reuse detected; session revoked")
+
     new_raw = await _new_refresh_token(
         session,
         user_id=user.id,

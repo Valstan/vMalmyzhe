@@ -68,9 +68,9 @@ $env:ESA_WEB_SECRET = "любой-длинный-секрет"
 | `ESA_INTERNAL_TOKEN` | токен внутреннего API (`X-ESA-Internal-Token`) | — (нет токена → `/internal/*` закрыт целиком) |
 | `ESA_INVITE_CODE` | инвайт-код регистрации | — (не задан → регистрация открыта) |
 | `ESA_OWNER_LOGINS` | логины владельца (зарезервированы) | фолбэк `SETKA_OWNER_LOGINS`, иначе `valstan` |
-| `ESA_SESSION_COOKIE` | имя сессионной куки | `setka_session` |
+| `ESA_SESSION_COOKIE` | имя сессионной куки | `setka_session`; запасное имя — `ESA_SESSION_COOKIE_NAME` (его читал портал, пока обе стороны не сверили правило) |
 | `ESA_SESSION_COOKIE_DOMAIN` | домен сессионной куки (общий вход на зону) | фолбэк `SESSION_COOKIE_DOMAIN`; пусто → host-only |
-| `ESA_SESSION_COOKIE_SECURE` | флаг `Secure` на куке | фолбэк `SESSION_COOKIE_SECURE`, иначе `1` (только HTTPS) |
+| `ESA_SESSION_COOKIE_SECURE` | флаг `Secure` на куке | фолбэк `SESSION_COOKIE_SECURE`, иначе `1` (только HTTPS). Читается по общему словарю истины: `1/true/yes/on` — да, `0/false/no/off` — нет |
 | `ESA_DISABLED` | аварийный kill-switch OIDC-поверхности | фолбэк `RADAR_ID_DISABLED`, иначе выключено |
 | `ESA_ACCESS_TOKEN_TTL` | сек жизни access/id-токена | фолбэк `RADAR_ID_ACCESS_TOKEN_TTL`, иначе `600` |
 | `ESA_AUTH_CODE_TTL` | сек жизни authorization code | фолбэк `RADAR_ID_AUTH_CODE_TTL`, иначе `60` |
@@ -161,6 +161,13 @@ psql <esa_data.sql <новая-БД>
 | `POST /internal/auth/register` | `{login, password, email?, invite_code?}` | `200 {ok, user, session_token, session}` · `409` (логин занят) · `403` (инвайт) · `400` |
 | `GET /internal/auth/me` | заголовок `X-ESA-Session` | `200 {user}` · `401` |
 | `GET /internal/services` | — | `200 {services: [{title, emoji, url, desc}]}` |
+
+**Отказ** — тело `{detail, code}`: `detail` — человекочитаемый текст (как
+раньше), `code` — **машинный код причины** (`invite_required`, `invalid_invite`,
+`login_taken`, `invalid_request`). Нужен потому, что разные причины делят
+один HTTP-статус (403): «инвайт не введён» и «инвайт неверный» — разные
+ситуации для человека, а по коду ответа их не различить. Клиенты, которые
+читают только `detail` и статус, работают как раньше.
 
 **Идентичность** (`user`) — ровно этот состав:
 

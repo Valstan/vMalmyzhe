@@ -33,6 +33,7 @@ from ..auth import (
 from ..clock import utcnow
 from ..config import get_session_cookie_domain, get_session_cookie_secure
 from ..db import session_scope
+from ._errors import account_error_response
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -127,7 +128,9 @@ async def register(body: RegisterIn, response: Response):
             )
             set_session_cookie(response, user)
     except AccountError as e:
-        raise HTTPException(status_code=e.status_code, detail=str(e))
+        # Ответ с машинным кодом причины (тот же формат, что и во внутреннем
+        # API — одно место на оба пути регистрации, см. _errors.py).
+        return account_error_response(e)
     return {"ok": True, "role": user.role, "login": user.login}
 
 

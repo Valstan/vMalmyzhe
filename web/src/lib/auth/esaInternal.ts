@@ -68,14 +68,23 @@ export const esaInternalUrl = (): string | null => {
 // Общий токен сервер-сервер. Пустой = внутренний API недоступен.
 const esaInternalToken = (): string => (process.env.ESA_INTERNAL_TOKEN || '').trim()
 
-// Имя cookie сессии ЕСА: по ней портал забирает результат ВК-входа (cookie
-// зоновая, поэтому браузер присылает её и на вмалмыже.рф).
+// Имя cookie сессии ЕСА: по ней портал читает зонную cookie из браузера.
+//
+// ⚠️ Правило было написано дважды и по-разному: сервис ЕСА читал переменную
+// `ESA_SESSION_COOKIE` (esa/app/config.py), а портал — `ESA_SESSION_COOKIE_NAME`.
+// Две копии одного правила: переименование cookie на одной стороне тихо
+// ломало вход на другой (портал искал бы не ту cookie и не узнал бы
+// посетителя). Теперь обе стороны читают каноническое имя первым, а второе
+// оставлено как запасное.
 export const esaSessionCookieName = (): string =>
-  (process.env.ESA_SESSION_COOKIE_NAME || 'setka_session').trim() || 'setka_session'
+  (
+    process.env.ESA_SESSION_COOKIE ||
+    process.env.ESA_SESSION_COOKIE_NAME ||
+    'setka_session'
+  ).trim() || 'setka_session'
 
-// Код отказа по HTTP-статусу: сервис отвечает `detail` текстом, а не машинным
-// кодом, поэтому разбираем сами. Явный `code` в теле — если сервис его всё же
-// пришлёт — приоритетнее.
+// Код отказа по HTTP-статусу: сервис отвечает `detail` текстом, а машинный
+// код причины (если он есть в теле) — приоритетнее.
 const STATUS_CODES: Record<number, string> = {
   400: 'invalid_request',
   401: 'invalid_credentials',
@@ -92,7 +101,16 @@ const parseFailure = (status: number, body: unknown): EsaAuthFailure => {
   return { ok: false, status, code: explicit ?? STATUS_CODES[status] ?? 'unavailable' }
 }
 
-const call = async (path: string, body?: unknown): Promise<Response | null> => {
+// Один вызов транспорта: адрес, общий токен, таймаут, без кэша.
+// ⚠️ Раньше ошибка транспорта глоталась молча (`catch { return null }`):
+// «вход недоступен» выглядело как «сервис упал» без единой строчки в журнале —
+// а ломаться могло что угодно (ЕСА не поднялась, сеть, таймаут). Теперь
+// причина в журнале (без секретов: только путь и текст ошибки).
+const call = async (
+  path: string,
+  body?: unknown,
+  headers: Record<string, string> = {},
+): Promise<Response | null> => {
   const base = esaInternalUrl()
   const token = esaInternalToken()
   if (!base || !token) return null
@@ -102,12 +120,15 @@ const call = async (path: string, body?: unknown): Promise<Response | null> => {
       headers: {
         'X-ESA-Internal-Token': token,
         ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+        ...headers,
       },
       ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       signal: AbortSignal.timeout(TIMEOUT_MS),
       cache: 'no-store',
     })
-  } catch {
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err)
+    console.error(`[esa] ${path}: внутренний API недоступен: ${reason}`)
     return null
   }
 }
@@ -144,25 +165,17 @@ export const esaRegister = async (input: {
 }
 
 // Кто вошёл: портал отдаёт ЕСА значение зонной cookie и получает профиль.
+// Тот же `call`, что и у входа/регистрации: раньше здесь была своя копия
+// fetch-блока (свой try/catch, свой таймаут) — правку вносили в одну копию.
 export const esaMe = async (sessionToken: string): Promise<EsaResult<EsaUser>> => {
-  const base = esaInternalUrl()
-  const token = esaInternalToken()
-  if (!base || !token || !sessionToken) return { ok: false, status: 0, code: 'unavailable' }
-  try {
-    const res = await fetch(`${base}/internal/auth/me`, {
-      method: 'GET',
-      headers: { 'X-ESA-Internal-Token': token, 'X-ESA-Session': sessionToken },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-      cache: 'no-store',
-    })
-    const payload = (await res.json().catch(() => null)) as { user?: EsaUser } | null
-    if (!res.ok || !payload?.user) {
-      return parseFailure(res.status, payload)
-    }
-    return { ok: true, value: payload.user }
-  } catch {
-    return { ok: false, status: 0, code: 'unavailable' }
+  if (!sessionToken) return { ok: false, status: 0, code: 'unavailable' }
+  const res = await call('/internal/auth/me', undefined, { 'X-ESA-Session': sessionToken })
+  if (!res) return { ok: false, status: 0, code: 'unavailable' }
+  const payload = (await res.json().catch(() => null)) as { user?: EsaUser } | null
+  if (!res.ok || !payload?.user) {
+    return parseFailure(res.status, payload)
   }
+  return { ok: true, value: payload.user }
 }
 
 // Каталог сервисов экосистемы — один источник (владеет им сервис ЕСА).

@@ -94,7 +94,11 @@
   JWKS (RS256) и ставит собственную сессионную cookie. Каталог сервисов портал
   читает через **внутренний API ЕСА**: только loopback **и** общий токен, nginx
   наружу не выпускает (`/internal/*` снаружи → 404). Обе половины переехали в
-  этот репозиторий 27.11.2026 (`docs/ESA_MOVE.md`).
+  этот репозиторий 27.11.2026 (`docs/ESA_MOVE.md`). **Граница общих правил:**
+  имя сессионной cookie (`ESA_SESSION_COOKIE`, запасное — `ESA_SESSION_COOKIE_NAME`)
+  и коды отказа (машинный `code` причины в теле ответа) задаются **одним**
+  правилом на обе стороны — иначе переименование или потеря причины ломали бы
+  вход тихо.
 - **Контент → сайт.** ВК (через шлюз Сарафана) → `scripts/vk-fetch.mjs` →
   ручной отбор редактором → `scripts/vk-import.mjs` → `POST /api/ingest/posts`.
   Ключ доставки доказывает «я шлюз», отдельный ключ публикации даёт право
@@ -122,7 +126,8 @@
 | Схема контента | `web/src/payload.config.ts` → `collections/`, `globals/` |
 | Приём контента | `web/src/app/api/ingest/posts/route.ts` + `web/src/lib/ingest.ts` |
 | OIDC-логика портала | `web/src/lib/auth/{esa,esaInternal,oidc,session}.ts` |
-| Схемы ОIDC ЕСА | `esa/app/oidc/service.py`, `esa/app/routes/oidc.py` |
+| Схемы ОIDC ЕСА | `esa/app/oidc/service.py`, `esa/app/routes/oidc.py` — коды, токены, PKCE, ротация refresh (**атомарный «забор»**: `claim_auth_code` / `claim_refresh_token` — условный UPDATE, а не «прочитал-записал») |
+| Коды отказа ЕСА | `esa/app/accounts.py` (машинный код причины у каждой ошибки) + `esa/app/routes/_errors.py` (единый ответ на оба пути регистрации) |
 | Внутренний API ЕСА | `esa/app/routes/internal.py` |
 | Страницы ЕСА | `esa/app/routes/pages.py` + `esa/app/templates/` |
 | Безопасность/заголовки | `web/src/lib/securityHeaders.mjs` + `web/next.config.js` |

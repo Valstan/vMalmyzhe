@@ -69,6 +69,28 @@ def _int_env(*names: str, default: int) -> int:
         return default
 
 
+# Словарь истины для булевых флагов — один на весь сервис: «1/true/yes/on» —
+# да, «0/false/no/off» — нет, всё прочее — дефолт.
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+_FALSE_VALUES = frozenset({"0", "false", "no", "off"})
+
+
+def _bool_env(*names: str, default: bool) -> bool:
+    """Булево из env по общему словарю истины.
+
+    Зачем: флаг Secure у cookie читался как ``== "1"``, и значение «true» —
+    самый естественный выбор человека — молча означало «без Secure», то есть
+    сессионная кука поехала бы без Secure. Теперь «true» значит «да», а
+    неизвестное значение — дефолт (а не «выключено»).
+    """
+    raw = _env(*names).lower()
+    if raw in _TRUE_VALUES:
+        return True
+    if raw in _FALSE_VALUES:
+        return False
+    return default
+
+
 # ---------------------------------------------------------------------------
 # Идентификация провайдера
 # ---------------------------------------------------------------------------
@@ -90,7 +112,7 @@ def get_private_key_file() -> str:
 
 def esa_disabled() -> bool:
     """Kill-switch OIDC-поверхности (дефолт — включена)."""
-    return _env("ESA_DISABLED", "RADAR_ID_DISABLED").lower() in ("1", "true", "yes", "on")
+    return _bool_env("ESA_DISABLED", "RADAR_ID_DISABLED", default=False)
 
 
 # ---------------------------------------------------------------------------
@@ -140,8 +162,16 @@ def get_web_secret() -> str:
 
 
 def get_session_cookie_name() -> str:
-    """Имя сессионной куки ЕСА (общее для всей зоны .вмалмыже.рф)."""
-    return _env("ESA_SESSION_COOKIE", default=DEFAULT_SESSION_COOKIE)
+    """Имя сессионной куки ЕСА (общее для всей зоны .вмалмыже.рф).
+
+    Каноническая переменная — ``ESA_SESSION_COOKIE``; ``ESA_SESSION_COOKIE_NAME``
+    оставлена запасной (её читал портал, пока обе стороны не сверили правило).
+    """
+    return _env(
+        "ESA_SESSION_COOKIE",
+        "ESA_SESSION_COOKIE_NAME",
+        default=DEFAULT_SESSION_COOKIE,
+    )
 
 
 def get_session_cookie_domain() -> str | None:
@@ -151,7 +181,7 @@ def get_session_cookie_domain() -> str | None:
 
 def get_session_cookie_secure() -> bool:
     """Ставить ли флаг Secure на сессионную куку (на проде — только HTTPS)."""
-    return _env("ESA_SESSION_COOKIE_SECURE", "SESSION_COOKIE_SECURE", default="1") == "1"
+    return _bool_env("ESA_SESSION_COOKIE_SECURE", "SESSION_COOKIE_SECURE", default=True)
 
 
 def get_owner_logins() -> frozenset[str]:
