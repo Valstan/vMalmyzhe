@@ -127,6 +127,18 @@ def test_expired_session_token_is_rejected():
     assert verify_session_token(token) is None
 
 
+def test_session_token_dies_exactly_at_exp():
+    """Токен умирает ровно в момент ``exp``, а не на секунду позже.
+
+    Граница срока — включительная: ``exp`` это момент, в который токен УЖЕ
+    мёртв. Прежнее сравнение ``exp < now`` оставляло его живым ещё на секунду
+    и расходилось с порталом (там та же проверка — ``exp <= now``).
+    """
+    token = issue_session_token(42, "radar", "frag123", ttl_seconds=10, _now=1_000.0)
+    assert verify_session_token(token, _now=1_009.9) is not None
+    assert verify_session_token(token, _now=1_010.0) is None
+
+
 def test_broken_session_token_is_rejected():
     """Мусор в токене → None, а не исключение."""
     assert verify_session_token("") is None

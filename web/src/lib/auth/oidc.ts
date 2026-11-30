@@ -4,6 +4,7 @@ import { createRemoteJWKSet, jwtVerify } from 'jose'
 import type { JWTPayload } from 'jose'
 
 import type { EsaConfig } from './esa'
+import { sanitizeNextPath } from './nextPath'
 
 // ── OIDC-клиент ЕСА (Authorization Code + PKCE) ───────────────────────────────
 //
@@ -91,14 +92,8 @@ export const pkceChallenge = (verifier: string): string =>
 
 export type OidcTransaction = { state: string; nonce: string; verifier: string; next?: string }
 
-// Гард open-redirect: только внутренний абсолютный путь ('/x…', не '//host',
-// не 'https://…'), разумной длины. Всё прочее → null (вернём на главную).
-export const sanitizeNextPath = (raw: string | null | undefined): string | null => {
-  if (typeof raw !== 'string') return null
-  if (raw.length < 2 || raw.length > 512) return null
-  if (!raw.startsWith('/') || raw.startsWith('//') || raw.includes('\\')) return null
-  return raw
-}
+// Гард open-redirect живёт в `lib/auth/nextPath.ts` — одно место на все входы:
+// там же, откуда его берут страница входа и маршруты входа по паролю и по ВК.
 
 // Транзакция живёт в httpOnly-cookie между /start и /callback. Подписываем
 // HMAC'ом (PAYLOAD_SECRET): подброшенная cookie не пройдёт state-проверку молча.

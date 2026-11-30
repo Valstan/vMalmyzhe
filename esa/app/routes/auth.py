@@ -20,7 +20,6 @@ from pydantic import BaseModel, Field
 from ..accounts import (
     AccountError,
     LoginTaken,
-    check_invite,
     find_user_by_login,
     register_user,
 )
@@ -114,7 +113,10 @@ async def me(request: Request):
 async def register(body: RegisterIn, response: Response):
     """Регистрация аккаунта ЕСА (инвайт-код — если задан ``ESA_INVITE_CODE``)."""
     try:
-        check_invite(body.invite_code)
+        # Проверку инвайт-кода делает register_user (app/accounts.py) — правило
+        # одно на оба пути регистрации (публичный и внутренний). Дублировать
+        # его здесь было значило проверять код дважды: правило могло бы разойтись
+        # (например, публичный путь — счётчик попыток, внутренний — нет).
         async with session_scope() as session:
             user = await register_user(
                 session,

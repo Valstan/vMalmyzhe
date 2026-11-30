@@ -1,3 +1,4 @@
+import type { EsaUser } from './esaInternal'
 import type { EsaClaims } from './oidc'
 import { open, seal } from './oidc'
 
@@ -51,6 +52,21 @@ export const sessionFromClaims = (claims: EsaClaims, nowS: number): ResidentSess
 })
 
 export const sealSession = (s: ResidentSession, secret: string): string => seal(s, secret)
+
+// Личность ЕСА → сессия жителя. Одно место для входа по паролю и возврата из
+// ВК-входа: обе половины отдают одинаковую личность, и правило «адрес кладём
+// в сессию только при подтверждённом email» одно, а не по копии в каждом
+// маршруте.
+export const sessionFromEsaUser = (user: EsaUser, nowS: number): ResidentSession =>
+  sessionFromClaims(
+    {
+      sub: user.sub,
+      email: user.email,
+      emailVerified: user.email_verified === true,
+      name: user.display_name || user.login,
+    },
+    nowS,
+  )
 
 export const openSession = (
   sealed: string | undefined,

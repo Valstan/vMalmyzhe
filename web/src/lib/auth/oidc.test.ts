@@ -9,7 +9,6 @@ import {
   openTransaction,
   pkceChallenge,
   randomToken,
-  sanitizeNextPath,
   seal,
 } from './oidc'
 
@@ -71,21 +70,6 @@ describe('openTransaction', () => {
   it('неполная транзакция → null', () => {
     expect(openTransaction(seal({ state: 's', nonce: 'n' }, SECRET), SECRET)).toBeNull()
     expect(openTransaction(seal({ ...tx, state: '' }, SECRET), SECRET)).toBeNull()
-  })
-})
-
-describe('sanitizeNextPath — гард open-redirect', () => {
-  it.each(['/news', '/news/section/afisha?x=1'])('ок: %s', (p) => {
-    expect(sanitizeNextPath(p)).toBe(p)
-  })
-  it.each(['//evil.example', 'https://evil.example', '/', '', 'news', '/a\\b', null, undefined])(
-    'null: %s',
-    (p) => {
-      expect(sanitizeNextPath(p)).toBeNull()
-    },
-  )
-  it('слишком длинный → null', () => {
-    expect(sanitizeNextPath('/' + 'a'.repeat(600))).toBeNull()
   })
 })
 

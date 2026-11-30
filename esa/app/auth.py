@@ -147,7 +147,12 @@ def issue_session_token(
 
 
 def verify_session_token(token: str, _now: Optional[float] = None) -> Optional[Dict[str, Any]]:
-    """Payload токена, если подпись валидна и не истёк; иначе None."""
+    """Payload токена, если подпись валидна и не истёк; иначе None.
+
+    Срок сравнивается «включительно»: ``exp`` — это момент, в который токен
+    УЖЕ мёртв. Прежнее ``exp < now`` оставляло токен живым ещё на секунду
+    после срока (и расходилось с порталом, где та же проверка — ``exp <= now``).
+    """
     try:
         payload_b64, sig_b64 = token.split(".")
         expected = hmac.new(_secret(), payload_b64.encode(), hashlib.sha256).digest()
@@ -155,7 +160,7 @@ def verify_session_token(token: str, _now: Optional[float] = None) -> Optional[D
             return None
         payload = json.loads(_b64d(payload_b64))
         now = time.time() if _now is None else _now
-        if int(payload.get("exp", 0)) < now:
+        if int(payload.get("exp", 0)) <= now:
             return None
         return payload
     except (ValueError, TypeError, json.JSONDecodeError, AttributeError):

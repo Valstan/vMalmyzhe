@@ -5,9 +5,9 @@ import {
   buildAuthorizeUrl,
   getDiscovery,
   randomToken,
-  sanitizeNextPath,
   seal,
 } from '../../../../lib/auth/oidc'
+import { sanitizeNextPath } from '../../../../lib/auth/nextPath'
 import { TX_COOKIE, TX_COOKIE_PATH, authEnv, isSecure } from '../_shared'
 
 // GET /api/auth/start[?next=/путь] — начало входа через ЕСА: state (CSRF) +

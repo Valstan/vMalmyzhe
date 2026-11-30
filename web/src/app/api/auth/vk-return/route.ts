@@ -2,12 +2,9 @@ import type { NextRequest } from 'next/server'
 import { NextResponse } from 'next/server'
 
 import { esaMe, esaSessionCookieName } from '../../../../lib/auth/esaInternal'
-import {
-  SESSION_COOKIE,
-  SESSION_COOKIE_ATTRS,
-  SESSION_MAX_AGE_S,
-  sealSession,
-} from '../../../../lib/auth/session'
+import { sanitizeNextPath } from '../../../../lib/auth/nextPath'
+import { sessionFromEsaUser } from '../../../../lib/auth/session'
+import { setPortalSessionCookie } from '../_shared'
 
 // GET /api/auth/vk-return — возврат из ВК-входа на портал.
 //
@@ -21,14 +18,13 @@ import {
 // подпись у него своя.
 export const dynamic = 'force-dynamic'
 
-const safeNext = (raw: string | null): string => {
-  if (!raw) return '/'
-  if (!raw.startsWith('/') || raw.startsWith('//')) return '/'
-  return raw
-}
-
 export const GET = async (req: NextRequest): Promise<Response> => {
-  const serverUrl = process.env.NEXT_PUBLIC_SERVER_URL || '/'
+  // Адрес для редиректов: NEXT_PUBLIC_SERVER_URL — канонический боевой домен,
+  // без него — origin самого запроса. Прежний фолбэк ('/') был НЕ валидной
+  // базой URL: `new URL(path, '/')` бросает, и отказ (нет сессии ЕСА) отдавал
+  // 500 вместо редиректа на страницу входа.
+  const serverUrl = process.env.NEXT_PUBLIC_SERVER_URL || req.nextUrl.origin
+
   const token = req.cookies.get(esaSessionCookieName())?.value
   if (!token) {
     return NextResponse.redirect(new URL('/login?error=session', serverUrl), 303)
@@ -46,20 +42,9 @@ export const GET = async (req: NextRequest): Promise<Response> => {
     return NextResponse.redirect(new URL('/login?error=unavailable', serverUrl), 303)
   }
 
-  const next = safeNext(req.nextUrl.searchParams.get('next'))
+  // Гард возврата — общий с остальными входами (`lib/auth/nextPath.ts`).
+  const next = sanitizeNextPath(req.nextUrl.searchParams.get('next')) ?? '/'
   const res = NextResponse.redirect(new URL(next, serverUrl), 303)
-  res.cookies.set(
-    SESSION_COOKIE,
-    sealSession(
-      {
-        sub: me.value.sub,
-        email: me.value.email_verified ? me.value.email : null,
-        name: me.value.display_name || me.value.login,
-        exp: Math.floor(Date.now() / 1000) + SESSION_MAX_AGE_S,
-      },
-      secret,
-    ),
-    { ...SESSION_COOKIE_ATTRS, maxAge: SESSION_MAX_AGE_S },
-  )
+  setPortalSessionCookie(res, sessionFromEsaUser(me.value, Math.floor(Date.now() / 1000)), secret)
   return res
 }
