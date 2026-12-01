@@ -156,6 +156,109 @@ describe('POST /api/ingest/posts', () => {
     expect(remove).toHaveBeenCalledWith({ collection: 'media', id: 11 })
   })
 
+  it('неполная доставка картинок: прежние картинки поста остаются, их файлы не трогаем', async () => {
+    // Причина (промт КАРМАНА #492): «картинок не приехало» ≠ «у поста нет
+    // картинок». Ссылка ВК-CDN протухла (ровно та причина, по которой мы
+    // перекладываем картинки к себе), ответ не пришёл, файл не тот тип —
+    // доставка неполная. Раньше прежние файлы всё равно освобождались, а пост
+    // продолжал на них ссылаться: FK уводил ссылку в null (обложка) или
+    // удалял её (галерея) — картинки поста МОЛЧА пропадали.
+    byVkPostId = [
+      {
+        id: 5,
+        _status: 'draft',
+        date: '2026-11-20T08:00:00.000Z',
+        section: { id: 2 },
+        cover: { id: 11 },
+        gallery: [{ id: 12 }],
+        source: { vkPostId: '-1_2' },
+      },
+    ]
+    // Вторая картинка не приезжает: ссылка протухла.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).includes('prohukha')) throw new Error('HTTP 404')
+        return new Response(Buffer.from([1, 2, 3]), {
+          headers: { 'content-type': 'image/jpeg' },
+        })
+      }),
+    )
+
+    const res = await deliver({
+      ...validPost,
+      images: ['https://cdn.test/a.jpg', 'https://cdn.test/prohukha.jpg'],
+    })
+    expect(res.status).toBe(200)
+
+    // Прежние картинки остаются у поста: поля не трогаем (undefined — «поле не
+    // передано», Payload берёт прежнее значение).
+    const data = update.mock.calls[0][0].data
+    expect(data.cover).toBeUndefined()
+    expect(data.gallery).toBeUndefined()
+
+    // И их файлы не удаляются.
+    const deletedIds = remove.mock.calls.map(([args]) => (args as { id: number }).id)
+    expect(deletedIds).not.toContain(11)
+    expect(deletedIds).not.toContain(12)
+
+    // А довези и убрать: доставленные файлы в пост не пошли, на них ничего не
+    // ссылается — иначе они копились бы на проде.
+    expect(deletedIds).toContain(20)
+
+    const json = await res.json()
+    expect(json.warnings.join()).toContain('images incomplete')
+  })
+
+  it('источник прямо сказал «без картинок» — обложка и галерея снимаются', async () => {
+    // Раньше обложка и галерея снимались «undefined» — а для Payload это «поле
+    // не передано», то есть прежнее значение. Ссылка оставалась на файлы,
+    // которые освобождались, — картинка исчезала с чужого места молча (FK).
+    byVkPostId = [
+      {
+        id: 5,
+        _status: 'draft',
+        date: '2026-11-20T08:00:00.000Z',
+        section: { id: 2 },
+        cover: { id: 11 },
+        gallery: [{ id: 12 }],
+        source: { vkPostId: '-1_2' },
+      },
+    ]
+
+    const res = await deliver({ ...validPost, images: [] })
+    expect(res.status).toBe(200)
+
+    const data = update.mock.calls[0][0].data
+    expect(data.cover).toBeNull()
+    expect(data.gallery).toEqual([])
+
+    // Прежние файлы освобождаются: картинок у поста больше нет.
+    const deletedIds = remove.mock.calls.map(([args]) => (args as { id: number }).id)
+    expect(deletedIds).toContain(11)
+    expect(deletedIds).toContain(12)
+  })
+
+  it('полная доставка: список картинок поста заменяется целиком', async () => {
+    byVkPostId = [
+      {
+        id: 5,
+        _status: 'draft',
+        date: '2026-11-20T08:00:00.000Z',
+        section: { id: 2 },
+        cover: { id: 11 },
+        gallery: [{ id: 12 }],
+        source: { vkPostId: '-1_2' },
+      },
+    ]
+
+    await deliver({ ...validPost, images: ['https://cdn.test/a.jpg'] })
+
+    const data = update.mock.calls[0][0].data
+    expect(data.cover).toBe(20)
+    expect(data.gallery).toEqual([20])
+  })
+
   it('проверка ссылок смотрит и в черновики: файл из несохранённой правки не удаляется', async () => {
     // У постов и страниц есть черновики. Если смотреть только опубликованные
     // версии, картинка из несохранённой правки выглядит свободной — и файл

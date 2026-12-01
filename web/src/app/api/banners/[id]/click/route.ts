@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import config from '../../../../../payload.config'
 import { bannerTargetUrl } from '../../../../../lib/bannerLink'
 import { parseCanonicalInt } from '../../../../../lib/canonicalNumber'
+import { withSerialKey } from '../../../../../lib/serial'
 import { SITE_URL } from '../../../../../lib/site'
 
 // Клик по баннеру: инкремент счётчика + redirect на целевую ссылку
@@ -23,24 +24,32 @@ export async function GET(
   }
 
   const payload = await getPayload({ config })
+
+  // Чтение и запись счётчика — в одной критической секции по баннеру
+  // (одно правило — lib/serial.ts). Раньше это были два запроса: «прочитал
+  // N → записал N+1», и два параллельных клика по одному баннеру читали одно
+  // и то же N и оба писали N+1 — одно обновление терялось (промт КАРМАНА
+  // #492).
   let banner
   try {
-    banner = await payload.findByID({ collection: 'banners', id: numericId })
+    banner = await withSerialKey(`banner:${numericId}`, async () => {
+      const found = await payload.findByID({ collection: 'banners', id: numericId })
+      // Счётчик — best-effort: сбой инкремента не должен ломать переход.
+      try {
+        await payload.update({
+          collection: 'banners',
+          id: numericId,
+          data: { clicks: (found.clicks ?? 0) + 1 },
+          // Клик — не редакционная правка: ISR-кэш не трогаем.
+          context: { disableRevalidate: true },
+        })
+      } catch (error) {
+        payload.logger.warn(`banner ${numericId} click counter failed: ${String(error)}`)
+      }
+      return found
+    })
   } catch {
     return NextResponse.json({ error: 'not found' }, { status: 404 })
-  }
-
-  // Счётчик — best-effort: сбой инкремента не должен ломать переход.
-  try {
-    await payload.update({
-      collection: 'banners',
-      id: numericId,
-      data: { clicks: (banner.clicks ?? 0) + 1 },
-      // Клик — не редакционная правка: ISR-кэш не трогаем.
-      context: { disableRevalidate: true },
-    })
-  } catch (error) {
-    payload.logger.warn(`banner ${numericId} click counter failed: ${String(error)}`)
   }
 
   // Открытый redirect наружу не даём: ведём только на ссылку из самого баннера.

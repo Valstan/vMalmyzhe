@@ -53,11 +53,6 @@ _audit = logging.getLogger("esa.audit")
 
 router = APIRouter()
 
-# Щедрые лимиты для login-трафика: люди, не боты. Разделяем окна authorize
-# (браузерные редиректы) и token (серверные обмены).
-RATE_PER_MIN = 30
-RATE_PER_DAY = 2000
-
 # Страница входа ЕСА.
 LOGIN_PATH = "/"
 

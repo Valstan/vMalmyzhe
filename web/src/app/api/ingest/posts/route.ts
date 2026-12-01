@@ -9,6 +9,7 @@ import {
   imageExtensionFor,
   isHttpUrl,
   normalizeVideos,
+  planMediaDelivery,
   postMediaIds,
   secretMatches,
   selectStaleMediaIds,
@@ -250,8 +251,9 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   // Медиа перекладываем к себе (не храним ВК-CDN-ссылки как основные).
-  const images = Array.isArray(body.images) ? body.images.slice(0, MAX_IMAGES) : []
-  if (Array.isArray(body.images) && body.images.length > MAX_IMAGES) {
+  const imagesGiven = Array.isArray(body.images)
+  const images = imagesGiven ? (body.images as IncomingImage[]).slice(0, MAX_IMAGES) : []
+  if (imagesGiven && body.images!.length > MAX_IMAGES) {
     warnings.push(`images truncated to ${MAX_IMAGES}`)
   }
   const mediaIds: number[] = []
@@ -283,6 +285,17 @@ export async function POST(request: Request): Promise<NextResponse> {
     } catch (error) {
       warnings.push(`image ${index}: ${error instanceof Error ? error.message : 'fetch failed'}`)
     }
+  }
+
+  // План доставки картинок (одно правило — lib/ingest.ts, planMediaDelivery):
+  // список картинок поста заменяется ЦЕЛИКОМ или не заменяется вовсе.
+  // Неполная доставка (протухшая ссылка ВК-CDN, таймаут, не тот тип файла) —
+  // это НЕ «у поста нет картинок»: прежние картинки и их файлы остаются.
+  const plan = planMediaDelivery(imagesGiven ? images.length : null, mediaIds)
+  if (plan.outcome === 'keep' && imagesGiven && images.length > 0) {
+    warnings.push(
+      `images incomplete (${mediaIds.length} of ${images.length}): previous pictures kept`,
+    )
   }
 
   const data = buildPostData({
@@ -320,28 +333,47 @@ export async function POST(request: Request): Promise<NextResponse> {
     // ручное исправление мисклассификации откатывается следующей же доставкой
     // того же vkPostId. Пустую рубрику дозаполнить можно: так пост, приехавший
     // с ещё не заведённым slug'ом, получит её, когда рубрика появится.
+    //
+    // Картинки — по плану доставки (lib/ingest.ts, planMediaDelivery): список
+    // картинок заменяется целиком (полная доставка) или не заменяется вовсе
+    // (доставка неполная — прежние картинки и их файлы остаются).
     const oldMediaIds = postMediaIds(existingPost)
     const updated = await payload.update({
       collection: 'posts',
       id: existingPost.id,
       data: {
         ...data,
+        ...plan.fields,
         section: existingPost.section ? undefined : sectionId,
-        ...(mediaIds.length ? {} : { cover: undefined, gallery: undefined }),
       },
       draft: !publish,
     })
 
-    // Освобождение заменённых файлов: прежние картинки поста больше ему не
-    // принадлежат, а коллекция media осиротевшие файлы сама не убирает (на
-    // каждый файл ещё три размера). Удаляем только то, на что больше никто
-    // не ссылается, — иначе FK сделает это молча и картинка исчезнет с чужого
-    // места без единой ошибки.
-    const stale = selectStaleMediaIds(oldMediaIds, mediaIds)
-    if (stale.length) {
-      const referenced = await findReferencedMediaIds(payload, stale)
-      for (const id of stale) {
-        if (referenced.has(id)) continue
+    if (plan.releaseStale) {
+      // Освобождение заменённых файлов: прежние картинки поста больше ему не
+      // принадлежат, а коллекция media осиротевшие файлы сама не убирает (на
+      // каждый файл ещё три размера). Удаляем только то, на что больше никто
+      // не ссылается, — иначе FK сделает это молча и картинка исчезнет с чужого
+      // места без единой ошибки.
+      const stale = selectStaleMediaIds(oldMediaIds, mediaIds)
+      if (stale.length) {
+        const referenced = await findReferencedMediaIds(payload, stale)
+        for (const id of stale) {
+          if (referenced.has(id)) continue
+          try {
+            await payload.delete({ collection: 'media', id })
+          } catch (error) {
+            warnings.push(
+              `media ${id}: not deleted: ${error instanceof Error ? error.message : 'delete failed'}`,
+            )
+          }
+        }
+      }
+    } else if (mediaIds.length) {
+      // Доставка неполная: файлы, которые мы довезли, в пост не пошли (список
+      // картинок остался прежним) — на них ничего не ссылается, и оставлять их
+      // значит копить файлы на проде (то, что чинили в #412).
+      for (const id of mediaIds) {
         try {
           await payload.delete({ collection: 'media', id })
         } catch (error) {
