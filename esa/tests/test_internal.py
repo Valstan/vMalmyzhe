@@ -333,6 +333,21 @@ async def test_internal_rejects_wrong_internal_token(client):
     assert resp.status_code == 404
 
 
+async def test_internal_token_with_non_ascii_bytes_is_404(client):
+    """Не-ASCII в заголовке внутреннего токена — 404, а не 500.
+
+    Причина: ``hmac.compare_digest`` для строк принимает только ASCII, а
+    значение заголовка приходит извне. Не-ASCII байты роняли маршрут в 500
+    вместо «маршрута для внешнего мира не существует» (404). Сравнение по
+    байтам — как уже сделано для инвайт-кода в ``app/accounts.py``.
+    """
+    resp = await client.get(
+        "/internal/services",
+        headers={"X-ESA-Internal-Token": b"\xd1\x82"},
+    )
+    assert resp.status_code == 404
+
+
 async def test_internal_is_closed_without_configured_token(client, monkeypatch):
     """Если ESA_INTERNAL_TOKEN не задан — внутренний API закрыт целиком."""
     monkeypatch.delenv("ESA_INTERNAL_TOKEN", raising=False)

@@ -2,6 +2,7 @@
 // Вынесено из PostView (SEO #051), чтобы тем же пользовались description
 // статических страниц (D-088, замечание Вебмастера 29.09: дубли description).
 import { SITE_DESC } from './site'
+import { truncateText } from './text'
 
 export function extractText(content: unknown, max = 200): string {
   const parts: string[] = []
@@ -13,7 +14,11 @@ export function extractText(content: unknown, max = 200): string {
   }
   walk((content as { root?: unknown } | null | undefined)?.root)
   const text = parts.join(' ').replace(/\s+/g, ' ').trim()
-  return text.length > max ? `${text.slice(0, max - 1)}…` : text
+  // Правило среза — одно на проект (lib/text.ts): по code point'ам, а не по
+  // UTF-16 code unit'ам. Раньше здесь был String.slice — он резал эмодзи
+  // пополам, и «одинокий сурогат» уходил в RSS/meta как битый символ (U+FFFD).
+  // Многоточие ЗАМЕНЯЕТ последний символ: длина выжимки остаётся ровно max.
+  return truncateText(text, max, max - 1)
 }
 
 // meta description для страниц постов и статических страниц (мандат 01.10,

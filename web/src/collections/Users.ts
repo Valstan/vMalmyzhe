@@ -1,6 +1,7 @@
 import type { CollectionConfig } from 'payload'
 
 import { adminOnly } from '../access/adminOnly'
+import { adminOrEditor } from '../access/adminOrEditor'
 import { adminOrSelf } from '../access/adminOrSelf'
 
 export const Users: CollectionConfig = {
@@ -11,12 +12,10 @@ export const Users: CollectionConfig = {
   },
   access: {
     // Кто может войти в админку: персонал (админ + редактор).
-    admin: ({ req: { user } }) =>
-      Boolean(
-        user &&
-          Array.isArray(user.roles) &&
-          (user.roles.includes('admin') || user.roles.includes('editor')),
-      ),
+    // Правило — из общего хелпера, а не копия здесь (промт КАРМАНА #422):
+    // раньше оно было написано инлайном и разошлось с тем же правилом у
+    // остальных коллекций.
+    admin: adminOrEditor,
     create: adminOnly,
     delete: adminOnly,
     read: adminOrSelf,
@@ -55,8 +54,9 @@ export const Users: CollectionConfig = {
       ],
       access: {
         // Менять роли может только админ (защита от самоповышения привилегий).
-        update: ({ req: { user } }) =>
-          Boolean(user && Array.isArray(user.roles) && user.roles.includes('admin')),
+        // Тот же хелпер, что и у остальных правил (промт КАРМАНА #422): раньше
+        // правило «только админ» было написано здесь копией.
+        update: adminOnly,
       },
     },
   ],

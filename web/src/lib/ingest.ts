@@ -1,5 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'crypto'
 
+import { truncateText } from './text'
+
 // Чистая логика ingest-конвейера, вынесенная из route.ts, чтобы её можно было
 // проверить тестами без БД и HTTP. Причина конкретная: 2026-08-03 два бага
 // проехали на прод через полностью зелёные lint и typecheck —
@@ -64,10 +66,10 @@ export const imageExtensionFor = (mime: string): string | undefined => {
 //
 // Причина: `slice()` режет UTF-16 и на границе может оставить «одинокого
 // сурогат» (эмодзи) — в базу он уходит как U+FFFD, в заголовке остаётся мусор.
+// Правило среза теперь одно на проект (lib/text.ts) — здесь и в lib/lexicalText.
 export const titleFromText = (text: string, max = 80): string => {
   if (!text) return ''
-  const chars = Array.from(text)
-  return chars.length > max ? `${chars.slice(0, max).join('')}…` : text
+  return truncateText(text, max)
 }
 
 const textNode = (text: string): LexNode => ({

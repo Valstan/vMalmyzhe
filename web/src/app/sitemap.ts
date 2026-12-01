@@ -1,23 +1,29 @@
 import type { MetadataRoute } from 'next'
 
-import config from '@payload-config'
 import { getPayload } from 'payload'
+
+import { SITE_URL } from '../lib/site'
+import config from '../payload.config'
 
 // /sitemap.xml — страницы (Pages), новости (Posts) + статические маршруты.
 //
 // force-dynamic — строим в рантайме против реальной прод-БД, НЕ пререндерим в сборке
 // (иначе в бандл запекается вырожденный sitemap против пустой build-БД).
+
 export const dynamic = 'force-dynamic'
 
-const baseUrl = (process.env.NEXT_PUBLIC_SERVER_URL || 'http://localhost:3004').replace(/\/$/, '')
+// Базовый URL — тот же, что у robots.txt (lib/site.ts). Свой baseUrl в этом
+// файле означал другое правило того же самого: robots.txt объявлял
+// «https://<домен>/sitemap.xml», а сам sitemap собирал адреса от
+// NEXT_PUBLIC_SERVER_URL с запасным «http://localhost:3004» (промт КАРМАНА #422).
 
 type Coll = 'pages' | 'posts'
 type Doc = { slug?: string | null; updatedAt?: string | null }
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const entries: MetadataRoute.Sitemap = [
-    { url: `${baseUrl}/`, changeFrequency: 'daily', priority: 1 },
-    { url: `${baseUrl}/news`, changeFrequency: 'daily', priority: 0.8 },
+    { url: `${SITE_URL}/`, changeFrequency: 'daily', priority: 1 },
+    { url: `${SITE_URL}/news`, changeFrequency: 'daily', priority: 0.8 },
   ]
 
   let payload: Awaited<ReturnType<typeof getPayload>>
@@ -40,7 +46,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       for (const doc of res.docs as Doc[]) {
         if (!doc.slug) continue
         entries.push({
-          url: `${baseUrl}${prefix}/${encodeURIComponent(doc.slug)}`,
+          url: `${SITE_URL}${prefix}/${encodeURIComponent(doc.slug)}`,
           lastModified: doc.updatedAt ? new Date(doc.updatedAt) : undefined,
           changeFrequency: 'weekly',
         })
@@ -59,7 +65,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     for (const doc of res.docs as Doc[]) {
       if (!doc.slug) continue
       entries.push({
-        url: `${baseUrl}/news/section/${encodeURIComponent(doc.slug)}`,
+        url: `${SITE_URL}/news/section/${encodeURIComponent(doc.slug)}`,
         changeFrequency: 'daily',
         priority: 0.7,
       })

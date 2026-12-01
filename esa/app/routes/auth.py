@@ -28,7 +28,7 @@ from ..auth import (
     issue_session_token,
     password_fragment,
     session_cookie_name,
-    verify_password,
+    verify_login_password,
 )
 from ..clock import utcnow
 from ..config import get_session_cookie_domain, get_session_cookie_secure
@@ -82,10 +82,13 @@ async def login(body: LoginIn, response: Response):
     """Проверить креды и выдать сессионную cookie."""
     async with session_scope() as session:
         user = await find_user_by_login(session, body.login)
-        # verify и на несуществующем юзере (фиктивный хэш не храним — просто
-        # ровняем стоимость ответа, не выдавая enumeration по таймингу scrypt).
-        # or "": соц-only аккаунт без пароля не роняет verify (честный 401).
-        ok = bool(user) and verify_password(body.password, user.password_hash or "")
+        # Проверка пароля выполняется ВСЕГДА — и на несуществующем юзере, и у
+        # соц-only аккаунта без пароля (фиктивный хэш не храним — просто ровняем
+        # стоимость ответа, не выдавая enumeration по таймингу scrypt).
+        # Раньше здесь было короткое замыкание `bool(user) and verify_password(...)`:
+        # ответ на несуществующий логин приходил за ~0.002 мс против ~50 мс, и по
+        # времени логини перебирались (промт КАРМАНА #422).
+        ok = verify_login_password(body.password, user)
         if not ok or not user.is_active:
             raise HTTPException(status_code=401, detail="Неверный логин или пароль")
         user.last_login_at = utcnow()

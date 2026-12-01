@@ -30,6 +30,7 @@ from app.auth import (
     verify_password,
     verify_session_token,
 )
+from app.models import RadarUser
 
 
 # ---------------------------------------------------------------------------
@@ -248,3 +249,86 @@ def test_account_error_carries_status():
     assert InviteInvalid.status_code == 403
     assert LoginTaken.status_code == 409
     assert AccountError.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# Вход: стоимость ответа не выдаёт, есть ли аккаунт
+# ---------------------------------------------------------------------------
+#
+# Причина (промт КАРМАНА #422). Вход был написан как
+# ``ok = bool(user) and verify_password(...)`` — короткое замыкание. При
+# несуществующем логине scrypt НЕ считался вовсе: ответ приходил за ~0.002 мс,
+# при существующем логине с неверным паролем — за ~50 мс (замерено: разница
+# в ~24000 раз). По времени ответа логины перебирались. Комментарий в коде
+# прямо обещал обратное («ровняем стоимость ответа, не выдавая enumeration по
+# таймингу scrypt»), но правило обещания не выполняло.
+#
+# Публичный маршрут /api/auth/login доступен из интернета через nginx ЕСА.
+
+
+async def test_login_for_unknown_login_still_checks_password(client, monkeypatch):
+    """Несуществующий логин всё равно проходит проверку пароля."""
+    import app.auth as auth_module
+
+    calls: list[str] = []
+    original = auth_module.verify_password
+
+    def spy(password: str, stored: str) -> bool:
+        calls.append(stored)
+        return original(password, stored)
+
+    monkeypatch.setattr(auth_module, "verify_password", spy)
+
+    resp = await client.post(
+        "/api/auth/login",
+        json={"login": "нет-такого", "password": "secret-pass"},
+    )
+    assert resp.status_code == 401
+    # Проверка выполнена ровно один раз — на фиктивном хэше.
+    assert len(calls) == 1
+
+
+async def test_login_for_account_without_password_still_checks_password(
+    client, session, monkeypatch
+):
+    """Соц-only аккаунт (без пароля) тоже не выдаёт себя быстрым ответом."""
+    import app.auth as auth_module
+
+    user = RadarUser(
+        login="soc",
+        password_hash=None,
+        role="radar",
+        is_active=True,
+    )
+    session.add(user)
+    await session.commit()
+
+    calls: list[str] = []
+    original = auth_module.verify_password
+
+    def spy(password: str, stored: str) -> bool:
+        calls.append(stored)
+        return original(password, stored)
+
+    monkeypatch.setattr(auth_module, "verify_password", spy)
+
+    resp = await client.post(
+        "/api/auth/login",
+        json={"login": "soc", "password": "secret-pass"},
+    )
+    assert resp.status_code == 401
+    assert len(calls) == 1
+
+
+async def test_login_for_unknown_login_costs_like_a_real_check(client):
+    """Время ответа на несуществующий логин не отличается от настоящей проверки."""
+    start = time.perf_counter()
+    resp = await client.post(
+        "/api/auth/login",
+        json={"login": "нет-такого", "password": "secret-pass"},
+    )
+    elapsed = time.perf_counter() - start
+    assert resp.status_code == 401
+    # scrypt стоит ~50 мс; прежний ответ приходил за ~0.002 мс.
+    assert elapsed > 0.02
+
