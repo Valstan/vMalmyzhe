@@ -43,6 +43,18 @@ describe('sanitizeNextPath — гард open-redirect', () => {
     expect(new URL(attack, 'https://example.test/').host).toBe('evil.example')
   })
 
+  it('управляющий символ → null (иначе open-redirect)', () => {
+    // Причина (промт КАРМАНА #509): разбор URL выбрасывает ASCII-табуляцию и
+    // перевод строки ДО разбора, поэтому '/\n//evil.example' — по всем прочим
+    // проверкам обычный внутренний путь — становится протокол-относительным
+    // адресом и уводит человека на чужой дом.
+    const attack = '/\n//evil.example'
+    expect(new URL(attack, 'https://example.test/').host).toBe('evil.example')
+    expect(sanitizeNextPath(attack)).toBeNull()
+    expect(sanitizeNextPath('/\t//evil.example')).toBeNull()
+    expect(sanitizeNextPath('/\r//evil.example')).toBeNull()
+  })
+
   it('слишком длинный → null', () => {
     expect(sanitizeNextPath('/' + 'a'.repeat(600))).toBeNull()
   })

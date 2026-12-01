@@ -46,7 +46,7 @@ from ..db import session_scope
 from ..oidc import service
 from ..oidc.keys import get_public_jwks
 from ..oidc.service import OidcError
-from ..rate_limit import get_limiter
+from ._limits import enforce_ip_rate
 
 logger = logging.getLogger(__name__)
 _audit = logging.getLogger("esa.audit")
@@ -62,16 +62,9 @@ def _check_enabled() -> None:
         raise HTTPException(status_code=503, detail="esa disabled")
 
 
-def _enforce_ip_rate(request: Request, bucket: str) -> None:
-    """Fixed-window лимит по IP (в процессе — см. app/rate_limit.py)."""
-    ip = request.client.host if request.client else "unknown"
-    allowed, retry_after = get_limiter().check(bucket, ip)
-    if not allowed:
-        raise HTTPException(
-            status_code=429,
-            detail="Too many requests",
-            headers={"Retry-After": str(retry_after)},
-        )
+# Лимит запросов по IP — одно правило на весь сервис (routes/_limits.py);
+# раньше оно жило копией здесь и потому не доставало до публичных маршрутов
+# входа/регистрации (промт КАРМАНА #509).
 
 
 # ---------------------------------------------------------------------------
@@ -156,7 +149,7 @@ async def authorize(
     max_age: Optional[str] = None,
 ):
     _check_enabled()
-    _enforce_ip_rate(request, "authorize")
+    enforce_ip_rate(request, "authorize")
 
     user = getattr(request.state, "user", None)
     # `user is None` возможен ровно в одном случае — `prompt=none` у гостя:
@@ -269,7 +262,7 @@ async def token(
     authorization: Optional[str] = Header(None),
 ):
     _check_enabled()
-    _enforce_ip_rate(request, "token")
+    enforce_ip_rate(request, "token")
 
     basic_id, basic_secret = _client_creds_from_basic(authorization)
     cid = basic_id or client_id
@@ -318,7 +311,7 @@ async def vk_login(request: Request, next: str = "/"):  # noqa: A002 - query nam
     родной хост сервиса, поэтому origin запоминаем в state вместе с путём.
     """
     _check_enabled()
-    _enforce_ip_rate(request, "vk-login")
+    enforce_ip_rate(request, "vk-login")
     from ..oidc import vk_upstream
 
     next_target = vk_upstream.absolutize_next(next, request.url.hostname)
@@ -356,7 +349,7 @@ async def vk_callback(
 ):
     """Callback VK ID: обмен кода (device_id обязателен — R16) → сессия → next."""
     _check_enabled()
-    _enforce_ip_rate(request, "vk-callback")
+    enforce_ip_rate(request, "vk-callback")
     from ..oidc import vk_upstream
     from .auth import set_session_cookie
 
@@ -413,7 +406,7 @@ async def _end_session(
     4xx в лицо человеку.
     """
     _check_enabled()
-    _enforce_ip_rate(request, "logout")
+    enforce_ip_rate(request, "logout")
 
     cid = (client_id or "").strip() or service.client_id_from_id_token_hint(id_token_hint)
     target = None

@@ -1,3 +1,5 @@
+import { safeRedirectTarget } from './redirectTarget'
+
 // Куда ведёт клик по баннеру — ОДНО правило на редирект.
 //
 // Ссылка баннера вводит редактор руками (поле «Ссылка» — обычный текст), и
@@ -11,6 +13,11 @@
 // сайта). Всё прочее — ссылка непригодная: клик даёт 404 и строку в журнал
 // сервиса, а не 500 и не уход на чужой дом.
 //
+// Само правило — в `lib/redirectTarget.ts` (общее с гардом возврата после
+// входа): там же и причина, по которой управляющие символы и обратный слэш
+// не проходят (промт КАРМАНА #509) — их выбрасывает разбор URL, и ссылка с
+// таким символом уводила посетителя на чужой дом.
+//
 // Что и почему отвергнуто:
 //   * '//чужий.дом' — протокол-относительный адрес: увёл бы человека с
 //     портала на чужой дом (тот же класс, что и open-redirect из #378);
@@ -23,28 +30,4 @@
 export const bannerTargetUrl = (
   link: string | null | undefined,
   baseUrl: string,
-): string | null => {
-  if (typeof link !== 'string') return null
-  const value = link.trim()
-  if (!value) return null
-
-  // Путь от корня сайта: '/pages/reklama'.
-  if (value.startsWith('/')) {
-    if (value.startsWith('//')) return null
-    if (value.includes('\\')) return null
-    try {
-      return new URL(value, baseUrl).toString()
-    } catch {
-      return null
-    }
-  }
-
-  // Полный адрес: внешний сайт или другая страница портала.
-  try {
-    const url = new URL(value)
-    if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
-    return value
-  } catch {
-    return null
-  }
-}
+): string | null => safeRedirectTarget(link, baseUrl)

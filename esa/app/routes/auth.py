@@ -33,6 +33,7 @@ from ..clock import utcnow
 from ..config import get_session_cookie_domain, get_session_cookie_secure
 from ..db import session_scope
 from ._errors import account_error_response
+from ._limits import enforce_ip_rate
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -77,8 +78,13 @@ def delete_session_cookie(response: Response) -> None:
 
 
 @router.post("/login")
-async def login(body: LoginIn, response: Response):
+async def login(request: Request, body: LoginIn, response: Response):
     """Проверить креды и выдать сессионную cookie."""
+    # Лимит по IP — как на всех публичных маршрутах ЕСА (routes/_limits.py).
+    # Здесь его не было (промт КАРМАНА #509), а это единственный публичный
+    # маршрут, где проверяют пароль: без лимита пароль перебирали без
+    # ограничения частоты.
+    enforce_ip_rate(request, "auth")
     async with session_scope() as session:
         user = await find_user_by_login(session, body.login)
         # Проверка пароля выполняется ВСЕГДА — и на несуществующем юзере, и у
@@ -113,8 +119,11 @@ async def me(request: Request):
 
 
 @router.post("/register")
-async def register(body: RegisterIn, response: Response):
+async def register(request: Request, body: RegisterIn, response: Response):
     """Регистрация аккаунта ЕСА (инвайт-код — если задан ``ESA_INVITE_CODE``)."""
+    # Тот же лимит, что и на входе: инвайт-код тоже перебирают, и сравнение
+    # compare_digest — единственная защита, а не частота (промт КАРМАНА #509).
+    enforce_ip_rate(request, "auth")
     try:
         # Проверку инвайт-кода делает register_user (app/accounts.py) — правило
         # одно на оба пути регистрации (публичный и внутренний). Дублировать
