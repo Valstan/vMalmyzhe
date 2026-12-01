@@ -1,5 +1,7 @@
 import type { Access } from 'payload'
 
+import { isStaff } from './roles'
+
 // Черновики видит ПЕРСОНАЛ (admin/editor); все остальные — только опубликованное.
 //
 // Раньше здесь стояло `if (user) return true` — «вошедший = свой». Это было
@@ -11,9 +13,9 @@ import type { Access } from 'payload'
 // Сегодня сессия жителя (ЕСА) — своя подписанная cookie `__Host-vm_resident`, она не
 // проходит через auth-стратегию Payload и в `req.user` не превращается; то есть
 // дыры нет и не было. Правило приведено к роли на будущее, а не по инциденту.
+// Правило ролей — одно на портал (access/roles.ts).
 export const authenticatedOrPublished: Access = ({ req: { user } }) => {
-  const roles = user && Array.isArray(user.roles) ? user.roles : []
-  if (roles.includes('admin') || roles.includes('editor')) return true
+  if (isStaff(user)) return true
 
   return {
     _status: {

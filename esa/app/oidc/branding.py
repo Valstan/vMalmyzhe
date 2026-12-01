@@ -18,6 +18,8 @@ import logging
 from typing import Optional
 from urllib.parse import parse_qs, urlsplit
 
+from ..hostnames import ascii_host
+
 logger = logging.getLogger(__name__)
 
 # Дефолт: нейтральный вход экосистемы.
@@ -85,16 +87,19 @@ async def resolve_brand(next_url: Optional[str], host: Optional[str]) -> dict:
     # Единый вход: пришли на центральную страницу входа с абсолютным next
     # (next=https://радар.вмалмыже.рф/...) — брендинг по хосту РОДНОГО
     # сервиса, а не по хосту страницы входа.
+    #
+    # Хост приводится к ASCII (punycode) — карта брендов записана в punycode,
+    # а кириллический URL даёт hostname с кириллицей (промт КАРМАНА #422).
     if next_url and next_url.startswith(("http://", "https://")):
         try:
-            next_host = (urlsplit(next_url).hostname or "").lower()
+            next_host = ascii_host(urlsplit(next_url).hostname or "")
             next_brand = HOST_BRANDS.get(next_host)
             if next_brand:
                 return {**DEFAULT_BRAND, **next_brand}
         except (ValueError, TypeError):
             pass
 
-    host_brand = HOST_BRANDS.get((host or "").split(":")[0].lower())
+    host_brand = HOST_BRANDS.get(ascii_host(host or ""))
     if host_brand:
         return {**DEFAULT_BRAND, **host_brand}
     return dict(DEFAULT_BRAND)

@@ -1,5 +1,4 @@
-import type { Access } from 'payload'
+import { isAdmin, type RoleAccessArgs } from './roles'
 
-export const adminOnly: Access = ({ req: { user } }) => {
-  return Boolean(user && Array.isArray(user.roles) && user.roles.includes('admin'))
-}
+// Только админ. Правило ролей — одно на портал (access/roles.ts).
+export const adminOnly = ({ req: { user } }: RoleAccessArgs): boolean => isAdmin(user)

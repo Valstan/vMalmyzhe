@@ -34,7 +34,7 @@ from ..auth import (
     issue_session_token,
     password_fragment,
     session_cookie_name,
-    verify_password,
+    verify_login_password,
     verify_session_token,
 )
 from ..clock import utcnow
@@ -99,7 +99,11 @@ def require_internal_access(request: Request) -> None:
     if host not in LOOPBACK_HOSTS:
         raise _not_found()
     provided = request.headers.get(INTERNAL_TOKEN_HEADER) or ""
-    if not hmac.compare_digest(provided, expected):
+    # Сравнение по БАЙТАМ: ``compare_digest`` для строк принимает только ASCII, а
+    # значение заголовка приходит извне. Не-ASCII байты роняли маршрут в 500
+    # вместо 404 (промт КАРМАНА #422). Так же сделано для инвайт-кода —
+    # см. app/accounts.py.
+    if not hmac.compare_digest(provided.encode("utf-8"), expected.encode("utf-8")):
         raise _not_found()
 
 
@@ -143,7 +147,8 @@ async def internal_login(request: Request, body: InternalLoginIn):
     require_internal_access(request)
     async with session_scope() as session:
         user = await find_user_by_login(session, body.login)
-        ok = bool(user) and verify_password(body.password, user.password_hash or "")
+        # Проверка пароля — всегда (стоимость ответа не выдаёт, есть ли логин).
+        ok = verify_login_password(body.password, user)
         if not ok or not user.is_active:
             raise HTTPException(status_code=401, detail="Неверный логин или пароль")
         user.last_login_at = utcnow()

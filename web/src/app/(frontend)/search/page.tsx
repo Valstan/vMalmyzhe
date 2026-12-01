@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 
 import { findPosts } from '../../../lib/portal'
+import { sliceByCodePoints } from '../../../lib/text'
 import { PostList } from '../components/PostList'
 
 // Поиск по новостям (#035, M1-минимум): GET-форма, совпадение по заголовку и
@@ -16,7 +17,9 @@ type Args = { searchParams: Promise<{ q?: string }> }
 
 export default async function SearchPage({ searchParams }: Args) {
   const { q } = await searchParams
-  const query = (q ?? '').trim().slice(0, 100)
+  // Потолок длины запроса — по code point'ам (одно правило среза, lib/text.ts):
+  // String.slice резал бы эмодзи пополам, и в базу ушёл бы битый символ.
+  const query = sliceByCodePoints((q ?? '').trim(), 100)
   const { docs, totalDocs } = query ? await findPosts({ q: query, limit: 50 }) : { docs: [], totalDocs: 0 }
 
   return (

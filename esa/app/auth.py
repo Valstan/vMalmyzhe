@@ -105,6 +105,41 @@ def verify_password(password: str, stored: str) -> bool:
         return False
 
 
+# Фиктивный хэш для выравнивания стоимости ответа (создаётся один раз на
+# процесс). Это НЕ пароль и НЕ секрет — значение нужно только затем, чтобы
+# scrypt отработал столько же, сколько на настоящей проверке.
+_TIMING_HASH: Optional[str] = None
+
+
+def _timing_hash() -> str:
+    """Хэш-заглушка той же стойкости, что и настоящий."""
+    global _TIMING_HASH
+    if _TIMING_HASH is None:
+        _TIMING_HASH = hash_password("timing-equalizer-not-a-secret")
+    return _TIMING_HASH
+
+
+def verify_login_password(password: str, user: Any) -> bool:
+    """Проверка пароля входа с ВЫРАВНИВАНИЕМ стоимости ответа.
+
+    Причина (промт КАРМАНА #422): вход был написан как
+    ``bool(user) and verify_password(...)`` — короткое замыкание. При
+    несуществующем логине (и у соц-only аккаунта без пароля) scrypt НЕ
+    считался вовсе: ответ приходил за ~0.002 мс против ~50 мс на настоящей
+    проверке, то есть по времени ответа логины перебирались. Комментарий в
+    коде прямо обещал обратное («ровняем стоимость ответа, не выдавая
+    enumeration по таймингу scrypt»), но правило обещания не выполняло.
+
+    Теперь проверка выполняется ВСЕГДА: для несуществующего аккаунта и для
+    аккаунта без пароля считается фиктивный хэш — ответ стоит столько же, а
+    результат всё равно False. Публичный ответ (401) не меняется.
+    """
+    stored = getattr(user, "password_hash", None) if user is not None else None
+    if not stored:
+        return verify_password(password, _timing_hash())
+    return verify_password(password, stored)
+
+
 def password_fragment(password_hash: str) -> str:
     """Короткий fingerprint хэша пароля для инвалидации сессий при его смене."""
     return hashlib.sha256(password_hash.encode()).hexdigest()[:12]

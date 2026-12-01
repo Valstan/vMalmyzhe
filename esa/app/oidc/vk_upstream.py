@@ -42,6 +42,7 @@ from sqlalchemy import func, select
 from ..auth import _secret  # секрет подписи — тот же, что у сессии
 from ..config import get_default_landing, get_issuer, get_vk_app_id, get_vk_redirect_uri
 from ..config import get_session_cookie_domain
+from ..hostnames import ascii_host
 from ..models import RadarUser
 
 logger = logging.getLogger(__name__)
@@ -131,15 +132,14 @@ def _host_shares_session(host: str) -> bool:
     suffix = _cookie_domain_suffix()
     if not suffix:
         return False
-    host = (host or "").strip().lower().rstrip(".")
+    # Кириллический хост и его punycode — одно и то же; сравниваем в ASCII.
+    # Правило одно на сервис — app/hostnames.py (промт КАРМАНА #422).
+    host = ascii_host(host)
     if not host:
         return False
-    # Кириллический хост и его punycode — одно и то же; сравниваем в ASCII.
-    try:
-        host = host.encode("idna").decode("ascii")
-    except (UnicodeError, UnicodeDecodeError):
+    bare = ascii_host(suffix.lstrip("."))
+    if not bare:
         return False
-    bare = suffix.lstrip(".")
     return host == bare or host.endswith("." + bare)
 
 

@@ -49,7 +49,8 @@
 | **Портал** | `web/` | Next + Payload: фронт, админка, REST/GraphQL API, ingest | Фронт и админка — один процесс |
 | Коллекции | `web/src/collections/` | `Users`, `Media`, `Pages`, `Posts`, `Sections`, `Banners` | Схема контента |
 | Глобалы | `web/src/globals/` | `HomeContent`, `SiteHeader`, `SiteFooter` | Тексты главной, шапка, подвал |
-| Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,nextPath,oidc,session,errors}`, `ingest`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `RichText`, `format`, `safeRevalidate`, `withRetry`, `secretsVault`, `site`, `portal`, `slugParam`, `bannerLink`, `securityHeaders.mjs` | Общий стек веба |
+| Правила доступа | `web/src/access/` | `roles` (одно правило ролей), `adminOnly`, `adminOrEditor`, `adminOrSelf`, `authenticatedOrPublished` | Кто что может: право даёт **роль**, а не факт входа |
+| Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,nextPath,oidc,session,errors}`, `ingest`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `text`, `pageNumber`, `RichText`, `format`, `safeRevalidate`, `withRetry`, `secretsVault`, `site`, `portal`, `slugParam`, `bannerLink`, `securityHeaders.mjs` | Общий стек веба |
 | Хуки | `web/src/hooks/` | `revalidateSiteContent`, `revalidatePost`, `revalidatePageDoc`, `revalidatePortal`, `populatePublishedAt` | ISR-ревалидация и даты |
 | API-маршруты | `web/src/app/api/` | вход (`start`, `callback`, `logout`, `me`, `password`, `vk-return`), `ingest/posts`, `banners/[id]/click` | Наш API (не Payload) |
 | Миграции | `web/src/migrations/` | Снапшоты схемы Payload (`*.ts` + `.sql`) | Схема БД на проде |
@@ -125,6 +126,10 @@
 | Вход на портале | `web/src/app/(frontend)/login/page.tsx` + `web/src/app/api/auth/*` |
 | Гард возврата (open-redirect) | `web/src/lib/auth/nextPath.ts` — **одно правило на все входы** (OIDC, пароль, ВК) |
 | Декодирование slug-параметра | `web/src/lib/slugParam.ts` — **одно правило на все страницы** (Next не декодирует путь; битая экранировка — 404, а не 500) |
+| Номер страницы пагинации | `web/src/lib/pageNumber.ts` — **одно правило на обе ленты** (только каноничная запись целого числа; «02»/«2.0»/«0x10» — 404, а не второй адрес того же контента) |
+| Срез текста (выжимки, заголовки, поиск) | `web/src/lib/text.ts` — **одно правило на проект** (по code point'ам, а не по UTF-16: эмодзи не режется пополам) |
+| Правила доступа и ролей | `web/src/access/roles.ts` — **одно правило** (персонал = админ или редактор; админ = только админ), хелперы `adminOnly`/`adminOrEditor`/`adminOrSelf`/`authenticatedOrPublished` — его потребители |
+| Базовый URL сайта | `web/src/lib/site.ts` (`SITE_URL`) — **одно правило** (robots.txt, sitemap.xml, метаданные, RSS) |
 | Ссылка баннера (куда ведёт клик) | `web/src/lib/bannerLink.ts` — путь от корня или полный http(s)-адрес; непригодная ссылка — 404 |
 | Правила приёма контента | `web/src/lib/ingest.ts` — **одно место**: пригодность ссылки, тип картинки (SVG не храним), даты (повторная доставка сохраняет прежние), дедуп по заголовку, освобождение заменённых медиа, потолок размера файла |
 | Каталог сервисов | `web/src/app/(frontend)/services/page.tsx` |
@@ -135,6 +140,8 @@
 | Схемы ОIDC ЕСА | `esa/app/oidc/service.py`, `esa/app/routes/oidc.py` — коды, токены, PKCE, ротация refresh (**атомарный «забор»**: `claim_auth_code` / `claim_refresh_token` — условный UPDATE, а не «прочитал-записал») |
 | Коды отказа ЕСА | `esa/app/accounts.py` (машинный код причины у каждой ошибки) + `esa/app/routes/_errors.py` (единый ответ на оба пути регистрации) |
 | Внутренний API ЕСА | `esa/app/routes/internal.py` |
+| Хосты (кириллица и punycode) | `esa/app/hostnames.py` — **одно правило на сервис** (`ascii_host`: кириллический хост и его punycode — одно и то же) |
+| Пароли и вход ЕСА | `esa/app/auth.py` — хэши scrypt и `verify_login_password`: **стоимость ответа не выдаёт, есть ли логин** |
 | Страницы ЕСА | `esa/app/routes/pages.py` + `esa/app/templates/` |
 | Безопасность/заголовки | `web/src/lib/securityHeaders.mjs` + `web/next.config.js` |
 | Редиректы легаси-URL | `web/src/middleware.ts` |
