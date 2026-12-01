@@ -10,7 +10,6 @@ import { jsonLdHtml } from '../../../lib/jsonLd'
 import { extractText, metaDescription } from '../../../lib/lexicalText'
 import { SITE_NAME, SITE_URL } from '../../../lib/site'
 import { decodeSlugParam } from '../../../lib/slugParam'
-import { sliceByCodePoints } from '../../../lib/text'
 import { degraded, withRetry } from '../../../lib/withRetry'
 import { RichText } from '../../../lib/RichText'
 import { PostGallery } from '../components/PostGallery'
@@ -120,7 +119,10 @@ export async function PostView({ slug }: { slug: string }) {
     '@type': 'NewsArticle',
     headline: post.title || undefined,
     // Аннотация: то, что модель процитирует, если возьмёт материал в ответ.
-    description: sliceByCodePoints(extractText(post.content) ?? '', 300) || undefined,
+    // Срез — ОДИН: `extractText` сам режет по code point'ам (потолок 200).
+    // Внешний срез до 300 был no-op: копия правила, которая ничего не резала
+    // (промт КАРМАНА #467).
+    description: extractText(post.content) || undefined,
     datePublished: post.date || post.publishedAt || undefined,
     dateModified: post.updatedAt || undefined,
     image: cover?.url ? [`${SITE_URL}${cover.url}`] : undefined,

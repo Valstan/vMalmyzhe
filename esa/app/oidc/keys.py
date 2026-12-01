@@ -10,15 +10,12 @@
 
 from __future__ import annotations
 
-import logging
 from functools import lru_cache
 from typing import Any, Dict
 
 from authlib.jose import JsonWebKey
 
 from ..config import get_private_key_file
-
-logger = logging.getLogger(__name__)
 
 
 class EsaKeyError(RuntimeError):
@@ -69,13 +66,3 @@ def get_public_jwks() -> Dict[str, Any]:
     pub.setdefault("use", "sig")
     pub.setdefault("alg", "RS256")
     return {"keys": [pub]}
-
-
-def keys_available() -> bool:
-    """True, если приватный ключ читается и валиден (для health)."""
-    try:
-        _load_private_jwk()
-        return True
-    except EsaKeyError as e:
-        logger.warning("esa: signing key unavailable: %s", e)
-        return False

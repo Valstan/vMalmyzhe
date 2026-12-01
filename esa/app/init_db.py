@@ -43,12 +43,32 @@ async def _create_schema() -> tuple[list[str], list[str]]:
     return created, existed
 
 
+async def _create_schema_and_dispose() -> tuple[list[str], list[str]]:
+    """Создать схему и освободить соединения — в ОДНОМ event loop.
+
+    Причина (промт КАРМАНА #467). Раньше команда звала ``asyncio.run()`` два
+    раза: схема создавалась в первом loop, а ``dispose()`` — во втором. Движок
+    и пул соединений создавались в одном loop, а закрывались в другом, и на
+    Postgres (asyncpg) закрытие соединения из чужого loop роняло команду:
+    схема была создана, таблицы напечатаны — а процесс падал с
+    ``AttributeError: 'NoneType' object has no attribute 'send'`` и ненулевым
+    кодом возврата (проверено вручную: 4294967295). В CI или в скрипте это
+    читается как «схема не создалась», хотя она создана.
+
+    На SQLite это проходило незаметно — поэтому дефект дожил до прогона на
+    Postgres.
+    """
+    created, existed = await _create_schema()
+    await dispose()
+    return created, existed
+
+
 def main(argv: list[str] | None = None) -> int:
     """Точка входа: создать схему и напечатать, что создано."""
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     argv = list(sys.argv[1:] if argv is None else argv)
 
-    created, existed = asyncio.run(_create_schema())
+    created, existed = asyncio.run(_create_schema_and_dispose())
     print(f"База: {_safe_database_label()}")
     if created:
         print("Созданы таблицы:")
@@ -60,7 +80,6 @@ def main(argv: list[str] | None = None) -> int:
             print(f"  = {name}")
     if not created and not existed:
         print("В базе нет ни одной таблицы ЕСА — проверьте DATABASE_URL.")
-    asyncio.run(dispose())
     return 0
 
 

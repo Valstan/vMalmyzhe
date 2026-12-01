@@ -13,11 +13,14 @@
 живые сессии пережили переезд сервиса на другой бокс, значение секрета должно
 остаться прежним. Если секрет не задан — ephemeral на процесс + громкий
 WARNING: это деградация для dev, на проде секрет обязателен.
+
+Правило «base64url без padding» живёт в одном месте — ``app/b64.py``
+(промт КАРМАНА #467): раньше эти же две функции были написаны копией ещё и в
+``app/oidc/vk_upstream.py``. Форматы выше не изменились.
 """
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
 import json
@@ -26,6 +29,7 @@ import secrets
 import time
 from typing import Any, Dict, Optional
 
+from .b64 import b64d, b64e
 from .config import get_session_cookie_name, get_web_secret
 
 logger = logging.getLogger(__name__)
@@ -45,14 +49,6 @@ _SCRYPT_P = 1
 _SCRYPT_DKLEN = 32
 
 _ephemeral_secret: Optional[bytes] = None
-
-
-def _b64e(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
-
-
-def _b64d(data: str) -> bytes:
-    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
 
 
 def _secret() -> bytes:
@@ -86,7 +82,7 @@ def hash_password(password: str) -> str:
         p=_SCRYPT_P,
         dklen=_SCRYPT_DKLEN,
     )
-    return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${_b64e(salt)}${_b64e(digest)}"
+    return f"scrypt${_SCRYPT_N}${_SCRYPT_R}${_SCRYPT_P}${b64e(salt)}${b64e(digest)}"
 
 
 def verify_password(password: str, stored: str) -> bool:
@@ -95,10 +91,10 @@ def verify_password(password: str, stored: str) -> bool:
         algo, n, r, p, salt_b64, hash_b64 = stored.split("$")
         if algo != "scrypt":
             return False
-        expected = _b64d(hash_b64)
+        expected = b64d(hash_b64)
         actual = hashlib.scrypt(
             password.encode(),
-            salt=_b64d(salt_b64),
+            salt=b64d(salt_b64),
             n=int(n),
             r=int(r),
             p=int(p),
@@ -180,9 +176,9 @@ def issue_session_token(
         "iat": int(now),
         "exp": int(now + ttl_seconds),
     }
-    payload_b64 = _b64e(json.dumps(payload, separators=(",", ":")).encode())
+    payload_b64 = b64e(json.dumps(payload, separators=(",", ":")).encode())
     sig = hmac.new(_secret(), payload_b64.encode(), hashlib.sha256).digest()
-    return f"{payload_b64}.{_b64e(sig)}"
+    return f"{payload_b64}.{b64e(sig)}"
 
 
 def verify_session_token(token: str, _now: Optional[float] = None) -> Optional[Dict[str, Any]]:
@@ -195,9 +191,9 @@ def verify_session_token(token: str, _now: Optional[float] = None) -> Optional[D
     try:
         payload_b64, sig_b64 = token.split(".")
         expected = hmac.new(_secret(), payload_b64.encode(), hashlib.sha256).digest()
-        if not hmac.compare_digest(expected, _b64d(sig_b64)):
+        if not hmac.compare_digest(expected, b64d(sig_b64)):
             return None
-        payload = json.loads(_b64d(payload_b64))
+        payload = json.loads(b64d(payload_b64))
         now = time.time() if _now is None else _now
         if int(payload.get("exp", 0)) <= now:
             return None
@@ -228,7 +224,7 @@ def issue_reauth_marker(_now: Optional[float] = None) -> str:
     """Подписанная метка «переспрашиваем вход, отсчёт отсюда»."""
     now = int(time.time() if _now is None else _now)
     sig = hmac.new(_secret(), str(now).encode(), hashlib.sha256).digest()
-    return f"{now}.{_b64e(sig)}"
+    return f"{now}.{b64e(sig)}"
 
 
 def read_reauth_marker(raw: Optional[str], _now: Optional[float] = None) -> Optional[float]:
@@ -244,7 +240,7 @@ def read_reauth_marker(raw: Optional[str], _now: Optional[float] = None) -> Opti
     try:
         ts_raw, sig_b64 = raw.split(".")
         expected = hmac.new(_secret(), ts_raw.encode(), hashlib.sha256).digest()
-        if not hmac.compare_digest(expected, _b64d(sig_b64)):
+        if not hmac.compare_digest(expected, b64d(sig_b64)):
             return None
         ts = float(int(ts_raw))
     except (ValueError, TypeError):

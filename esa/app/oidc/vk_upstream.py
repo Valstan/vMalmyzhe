@@ -25,7 +25,6 @@ email ТОЛЬКО если у нашего аккаунта email_verified (а�
 
 from __future__ import annotations
 
-import base64
 import hashlib
 import hmac
 import json
@@ -33,7 +32,7 @@ import logging
 import secrets
 import time
 from typing import Any, Dict, Optional, Tuple
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 import httpx
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
@@ -41,6 +40,7 @@ from sqlalchemy import select
 
 from ..accounts import find_user_by_email
 from ..auth import _secret  # секрет подписи — тот же, что у сессии
+from ..b64 import b64d, b64e
 from ..config import get_default_landing, get_issuer, get_vk_app_id, get_vk_redirect_uri
 from ..config import get_session_cookie_domain
 from ..hostnames import ascii_host
@@ -76,22 +76,14 @@ def vk_login_available() -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _b64e(raw: bytes) -> str:
-    return base64.urlsafe_b64encode(raw).decode().rstrip("=")
-
-
-def _b64d(data: str) -> bytes:
-    return base64.urlsafe_b64decode(data + "=" * (-len(data) % 4))
-
-
 def sign_oauth_state(payload: Dict[str, Any], *, _now: Optional[float] = None) -> str:
     """Подписать state-blob (state + code_verifier + next)."""
     now = time.time() if _now is None else _now
     body = dict(payload)
     body["exp"] = int(now + OAUTH_STATE_TTL)
-    body_b64 = _b64e(json.dumps(body, separators=(",", ":")).encode())
+    body_b64 = b64e(json.dumps(body, separators=(",", ":")).encode())
     sig = hmac.new(_secret(), body_b64.encode(), hashlib.sha256).digest()
-    return f"{body_b64}.{_b64e(sig)}"
+    return f"{body_b64}.{b64e(sig)}"
 
 
 def verify_oauth_state(blob: str, *, _now: Optional[float] = None) -> Optional[Dict[str, Any]]:
@@ -103,9 +95,9 @@ def verify_oauth_state(blob: str, *, _now: Optional[float] = None) -> Optional[D
     try:
         body_b64, sig_b64 = blob.split(".")
         expected = hmac.new(_secret(), body_b64.encode(), hashlib.sha256).digest()
-        if not hmac.compare_digest(expected, _b64d(sig_b64)):
+        if not hmac.compare_digest(expected, b64d(sig_b64)):
             return None
-        payload = json.loads(_b64d(body_b64))
+        payload = json.loads(b64d(body_b64))
         now = time.time() if _now is None else _now
         if int(payload.get("exp", 0)) <= now:
             return None
@@ -169,6 +161,14 @@ def safe_next(next_url: Optional[str]) -> str:
     он считает обратный слэш разделителем, и ``Location: /\\evil.example``
     уводит человека на чужой дом. Поэтому путь с обратным слэшем отбрасывается
     наравне с протокол-относительным.
+
+    Битый адрес (``https://[bad``) — тоже дефолт, а не падение (промт КАРМАНА
+    #467). ``urlsplit`` бросает ``ValueError`` на непригодном IPv6-адресе, а
+    ``next`` приходит ИЗВНЕ: из query публичной страницы входа (``/?next=…``)
+    и публичного входа ВК (``/auth/vk/login?next=…``). Необработанное
+    исключение уводило обе публичные страницы в 500. Тот же класс, что закрыт
+    в #446 для порта в адресе возврата (``service._origin``): адрес извне
+    разбирается внутри ``try``.
     """
     fallback = get_default_landing()
     if not next_url:
@@ -176,9 +176,12 @@ def safe_next(next_url: Optional[str]) -> str:
     if next_url.startswith("/") and not next_url.startswith("//") and "\\" not in next_url:
         return next_url
     if next_url.startswith("http://") or next_url.startswith("https://"):
-        from urllib.parse import urlsplit
-
-        parts = urlsplit(next_url)
+        try:
+            parts = urlsplit(next_url)
+        except ValueError:
+            # Адрес непригоден («Invalid IPv6 URL» и подобное) — это «не наш
+            # адрес возврата», а не ошибка сервиса.
+            return fallback
         if parts.scheme in ("http", "https") and _host_shares_session(parts.hostname or ""):
             return next_url
     return fallback
