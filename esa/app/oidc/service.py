@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import calendar
 import hashlib
 import logging
 import secrets
@@ -307,6 +308,13 @@ def _id_token_claims(
     не разрешён никогда: на нём клиент строит решение «пора ли переспросить
     пароль». Поэтому неизвестное время входа (сессия, выданная до появления
     ``iat``) даёт отсутствующий claim, а не подставленное «сейчас».
+
+    ⚠️ Значение — POSIX-секунды в UTC (промт КАРМАНА #526). ``auth_time``
+    хранится наивным UTC (``clock.utcnow`` — наивный UTC), а
+    ``datetime.timestamp()`` для наивного datetime ТРАКТУЕТ его как МЕСТНОЕ
+    время: на боксе в часовом поясе UTC+3 (Москва) claim уезжал на три часа
+    назад — клиент, сверяющий ``now - auth_time``, считал бы свежий вход
+    трёхчасовым. Перевод делается явно через ``timegm`` (наивный UTC → POSIX).
     """
     now = int(time.time())
     claims: Dict[str, Any] = {
@@ -317,7 +325,7 @@ def _id_token_claims(
         "exp": now + get_access_token_ttl(),
     }
     if auth_time is not None:
-        claims["auth_time"] = int(auth_time.timestamp())
+        claims["auth_time"] = calendar.timegm(auth_time.timetuple())
     if nonce:
         claims["nonce"] = nonce
     scopes = scope.split()

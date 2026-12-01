@@ -31,6 +31,7 @@ type PostDoc = {
   section?: unknown
   cover?: unknown
   gallery?: unknown
+  content?: unknown
   source?: { vkPostId?: string | null } | null
 }
 
@@ -237,6 +238,61 @@ describe('POST /api/ingest/posts', () => {
     const deletedIds = remove.mock.calls.map(([args]) => (args as { id: number }).id)
     expect(deletedIds).toContain(11)
     expect(deletedIds).toContain(12)
+  })
+
+  it('неполная доставка: картинки в ТЕКСТЕ поста остаются прежние', async () => {
+    // Причина (промт КАРМАНА #526). Правило «список картинок поста —
+    // целое» (#492) жило в полях «обложка» и «галерея», а картинки в ТЕКСТЕ —
+    // тоже картинки поста (upload-узлы). Маршрут пересобирал текст из НОВЫХ
+    // (частично доставленных) файлов, а потом освобождал их как «не дошедшие
+    // до поста»: FK обнулял upload-узел, и картинки в тексте МОЛЧА пропадали —
+    // ровно то, что обещание #492 запрещало.
+    byVkPostId = [
+      {
+        id: 5,
+        _status: 'draft',
+        date: '2026-11-20T08:00:00.000Z',
+        section: { id: 2 },
+        cover: { id: 11 },
+        gallery: [{ id: 11 }, { id: 12 }],
+        content: {
+          root: {
+            type: 'root',
+            children: [
+              { type: 'paragraph', children: [{ type: 'text', text: 'Текст' }] },
+              { type: 'upload', relationTo: 'media', value: 12 },
+            ],
+          },
+        },
+        source: { vkPostId: '-1_2' },
+      },
+    ]
+    // Вторая картинка не приезжает: ссылка протухла.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).includes('prohukha')) throw new Error('HTTP 404')
+        return new Response(Buffer.from([1, 2, 3]), {
+          headers: { 'content-type': 'image/jpeg' },
+        })
+      }),
+    )
+
+    const res = await deliver({
+      ...validPost,
+      images: ['https://cdn.test/a.jpg', 'https://cdn.test/prohukha.jpg'],
+    })
+    expect(res.status).toBe(200)
+
+    const data = update.mock.calls[0][0].data
+    // Текст ссылается на ПРЕЖНЮЮ картинку (12), а не на новый файл (20),
+    // который доставка освободит.
+    const content = data.content as {
+      root: { children: { type?: string; value?: number }[] }
+    }
+    const uploads = content.root.children.filter((n) => n.type === 'upload')
+    expect(uploads.map((u) => u.value)).toEqual([12])
+    expect(uploads.map((u) => u.value)).not.toContain(20)
   })
 
   it('полная доставка: список картинок поста заменяется целиком', async () => {

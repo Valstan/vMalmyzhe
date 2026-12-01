@@ -123,13 +123,20 @@ const imageNode = (mediaId: number): LexNode => ({
 // Текст + видео + картинки → минимальный lexical richText.
 //
 // Картинки НЕ копятся в конце статьи, а встраиваются между абзацами равномерно
-// (заказ владельца 05.08). Первое медиа (`mediaIds[0]`) — это обложка, она уже
-// выводится шапкой поста, в текст не дублируется. Видео — ссылками на плеер
-// ВК в конец, в том же порядке, в каком пришли из своего поста.
+// (заказ владельца 05.08). Видео — ссылками на плеер ВК в конец, в том же
+// порядке, в каком пришли из своего поста.
+//
+// ⚠️ Третий аргумент — ИМЕННО те медиа, которые встраиваются в текст
+// (upload-узлы). Раньше здесь передавался полный список, а первое считалось
+// обложкой и в текст не попадало, — то есть «какая картинка обложка» решалось
+// ПОЗИЦИЕЙ в списке, а не правилом. Из-за этого правило «список картинок поста
+// — целое» (#492) нельзя было применить к тексту поста: при неполной доставке
+// текст получал ссылки на новые файлы, а правило оставляло прежние (промт
+// КАРМАНА #526).
 export const buildContent = (
   text: string,
   videos: { url: string; title?: string }[],
-  mediaIds: number[] = [],
+  inlineMediaIds: number[] = [],
 ) => {
   const paragraphs: LexNode[] = text
     .split(/\r?\n+/)
@@ -137,7 +144,7 @@ export const buildContent = (
     .filter(Boolean)
     .map((line) => paragraph([textNode(line)]))
 
-  const inlineMedia = mediaIds.slice(1)
+  const inlineMedia = inlineMediaIds
   const imagesByPos = new Map<number, LexNode[]>()
   if (paragraphs.length && inlineMedia.length) {
     inlineMedia.forEach((id, j) => {
@@ -218,6 +225,14 @@ export type PostDataInput = {
   publish: boolean
   videos: { url: string; title?: string }[]
   mediaIds: number[]
+  /**
+   * Картинки, встраиваемые в ТЕКСТ поста (upload-узлы).
+   *
+   * По умолчанию — все доставленные, кроме первой (она — обложка). При
+   * неполной доставке сюда кладутся ПРЕЖНИЕ картинки текста: правило «список
+   * картинок поста — целое» (промт КАРМАНА #526).
+   */
+  inlineMediaIds?: number[]
   date?: string
   publishedAt?: string
   sectionId?: number
@@ -292,15 +307,59 @@ export const toMediaId = (value: unknown): number | undefined => {
 }
 
 // Медиа поста: обложка + галерея.
+//
+// ⚠️ Обложка входит и в галерею (так её пишет buildPostData), поэтому без
+// защиты от повторов она считалась ДВАжды: и как обложка, и как элемент
+// галереи. Дальше это давало две беды (промт КАРМАНА #526):
+//   * «прежние минус новые» возвращал обложку дважды — список освобождения
+//     содержал дубликат;
+//   * проверка ссылок считала один и тот же файл два раза.
+//
+// Повтор — не два разных файла, а один: убираем.
 export const postMediaIds = (post: { cover?: unknown; gallery?: unknown }): number[] => {
   const ids: number[] = []
-  const cover = toMediaId(post.cover)
-  if (cover !== undefined) ids.push(cover)
+  const push = (id: number | undefined): void => {
+    if (id !== undefined && !ids.includes(id)) ids.push(id)
+  }
+  push(toMediaId(post.cover))
   const gallery = Array.isArray(post.gallery) ? post.gallery : []
   for (const item of gallery) {
-    const id = toMediaId(item)
-    if (id !== undefined) ids.push(id)
+    push(toMediaId(item))
   }
+  return ids
+}
+
+// Медиа, на которые ссылается ТЕКСТ поста (upload-узлы lexical).
+//
+// Зачем: правило «список картинок поста — целое» (#492) живёт в полях
+// «обложка» и «галерея», а картинки в тексте — upload-узлы, и они тоже часть
+// того же списка. При неполной доставке прежние картинки текста должны
+// остаться (промт КАРМАНА #526), а для этого надо знать, какие именно они.
+export const contentMediaIds = (content: unknown): number[] => {
+  const ids: number[] = []
+  const push = (id: number | undefined): void => {
+    if (id !== undefined && !ids.includes(id)) ids.push(id)
+  }
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return
+    const n = node as {
+      type?: unknown
+      value?: unknown
+      relationTo?: unknown
+      fields?: { value?: unknown; relationTo?: unknown }
+      children?: unknown
+    }
+    // Узел загрузки: значение — id медиа (Payload 3 держит его в `value`,
+    // старая версия lexical — в `fields.value`).
+    if (n.type === 'upload') {
+      const value = n.value ?? n.fields?.value
+      const relationTo = n.relationTo ?? n.fields?.relationTo
+      if (relationTo === 'media') push(toMediaId(value))
+    }
+    if (Array.isArray(n.children)) n.children.forEach(walk)
+  }
+  const root = (content as { root?: unknown } | null | undefined)?.root
+  walk(root)
   return ids
 }
 
@@ -338,9 +397,23 @@ export const selectStaleMediaIds = (oldIds: number[], newIds: number[]): number[
 // прежнего документа, то есть у поста остаются ТЕ ЖЕ картинки. `null` и `[]`
 // означали бы «снять обложку/галерею» — то есть вычеркнуть то, что у поста
 // было.
+//
+// ⚠️ ТЕКСТ ПОСТА — часть того же списка (промт КАРМАНА #526). Картинки в
+// тексте — upload-узлы, и они тоже перечисляются в «списке картинок поста».
+// Правило применялось только к полям «обложка» и «галерея», а текст
+// пересобирался из НОВЫХ (частично доставленных) файлов — а те потом
+// освобождались как «не дошедшие до поста». Итог: картинки в тексте поста
+// МОЛЧА пропадали (FK обнулял upload-узел), хотя правило #492 обещало их
+// оставить. Теперь «оставить» значит «оставить и в тексте».
 export type MediaDeliveryPlan = {
   /** Что писать в поля «Обложка» и «Галерея» поста. */
   fields: { cover: number | null | undefined; gallery: number[] | undefined }
+  /**
+   * Какие медиа встраивать в ТЕКСТ поста (upload-узлы).
+   *
+   * undefined — прежние картинки текста остаются (доставка неполная).
+   */
+  inlineMediaIds: number[] | undefined
   /** Освобождать ли прежние (заменённые) файлы. */
   releaseStale: boolean
   /** Итог — для журнала доставки и предупреждений. */
@@ -353,16 +426,20 @@ export type MediaDeliveryPlan = {
  * @param expected сколько картинок прислал источник (0 — картинок нет);
  *   `null` — источник картинок не упомянул вовсе
  * @param deliveredIds id доставленных медиа (в порядке: обложка, галерея)
+ * @param previousInlineMediaIds какие медиа были встроены в ТЕКСТ прежнего
+ *   поста — они и остаются, если доставка неполная
  */
 export const planMediaDelivery = (
   expected: number | null,
   deliveredIds: number[],
+  previousInlineMediaIds: number[] = [],
 ): MediaDeliveryPlan => {
   // Источник картинок не упомянул: не знаем, есть ли они у поста, — прежние
   // остаются, и их файлы не трогаем.
   if (expected === null) {
     return {
       fields: { cover: undefined, gallery: undefined },
+      inlineMediaIds: previousInlineMediaIds,
       releaseStale: false,
       outcome: 'keep',
     }
@@ -372,6 +449,7 @@ export const planMediaDelivery = (
   if (expected === 0) {
     return {
       fields: { cover: null, gallery: [] },
+      inlineMediaIds: [],
       releaseStale: true,
       outcome: 'clear',
     }
@@ -380,6 +458,7 @@ export const planMediaDelivery = (
   if (deliveredIds.length !== expected) {
     return {
       fields: { cover: undefined, gallery: undefined },
+      inlineMediaIds: previousInlineMediaIds,
       releaseStale: false,
       outcome: 'keep',
     }
@@ -387,6 +466,7 @@ export const planMediaDelivery = (
   // Доставка полная: список картинок заменяется целиком.
   return {
     fields: { cover: deliveredIds[0], gallery: deliveredIds },
+    inlineMediaIds: deliveredIds.slice(1),
     releaseStale: true,
     outcome: 'replace',
   }
@@ -457,6 +537,11 @@ export const fetchImage = async (
 // публикует. Без этой строки пост молча остаётся черновиком при HTTP 201.
 export const buildPostData = (input: PostDataInput) => {
   const date = resolvePostDate(input.date, input.existing, input.nowIso)
+  // Картинки в ТЕКСТЕ — отдельный список от «обложка + галерея»: при
+  // неполной доставке прежние картинки остаются в тексте, а не подменяются
+  // новыми (промт КАРМАНА #526). `undefined` — «текст не трогать вовсе».
+  const inlineMediaIds =
+    input.inlineMediaIds === undefined ? input.mediaIds.slice(1) : input.inlineMediaIds
   return {
     ...(input.publish ? { _status: 'published' as const } : {}),
     title: input.title,
@@ -468,8 +553,8 @@ export const buildPostData = (input: PostDataInput) => {
     publishedAt: input.publishedAt || input.existing?.publishedAt || date,
     section: input.sectionId,
     content:
-      input.text || input.videos.length || input.mediaIds.length
-        ? buildContent(input.text, input.videos, input.mediaIds)
+      input.text || input.videos.length || inlineMediaIds.length
+        ? buildContent(input.text, input.videos, inlineMediaIds)
         : undefined,
     cover: input.mediaIds[0],
     gallery: input.mediaIds.length ? input.mediaIds : undefined,

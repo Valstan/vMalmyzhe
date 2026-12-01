@@ -23,10 +23,15 @@ const LOGIN_RE = /^[a-zA-Z0-9_.-]{3,64}$/
 
 // Ставим cookie сессии ЕСА ровно как её описал сервис: домен зоны, Secure,
 // httpOnly. Наша подпись тут ни при чём — значение ЕСА подписала сама.
+//
+// ⚠️ Атрибуты берём из описания сервиса, а не пишем у себя (промт КАРМАНА
+// #526): правило «как выглядит кука сессии ЕСА» живёт в сервисе
+// (esa/app/auth.py::session_cookie). Старый сервис (без новых полей) —
+// значения по умолчанию, как и раньше.
 const setEsaSessionCookie = (res: NextResponse, session: EsaSessionCookie): void => {
   res.cookies.set(session.name, session.value, {
-    httpOnly: true,
-    sameSite: 'lax',
+    httpOnly: session.http_only ?? true,
+    sameSite: (session.same_site ?? 'lax') as 'lax' | 'strict' | 'none',
     secure: session.secure,
     path: session.path || '/',
     ...(session.domain ? { domain: session.domain } : {}),

@@ -4,6 +4,7 @@ import config from '../../../../payload.config'
 import {
   asText,
   buildPostData,
+  contentMediaIds,
   fetchImage,
   findDuplicateByTitle,
   imageExtensionFor,
@@ -291,7 +292,15 @@ export async function POST(request: Request): Promise<NextResponse> {
   // список картинок поста заменяется ЦЕЛИКОМ или не заменяется вовсе.
   // Неполная доставка (протухшая ссылка ВК-CDN, таймаут, не тот тип файла) —
   // это НЕ «у поста нет картинок»: прежние картинки и их файлы остаются.
-  const plan = planMediaDelivery(imagesGiven ? images.length : null, mediaIds)
+  //
+  // Прежние картинки ТЕКСТА — часть того же списка (промт КАРМАНА #526):
+  // upload-узлы текста ссылаются на media так же, как обложка и галерея.
+  const previousInlineMediaIds = existingPost ? contentMediaIds(existingPost.content) : []
+  const plan = planMediaDelivery(
+    imagesGiven ? images.length : null,
+    mediaIds,
+    previousInlineMediaIds,
+  )
   if (plan.outcome === 'keep' && imagesGiven && images.length > 0) {
     warnings.push(
       `images incomplete (${mediaIds.length} of ${images.length}): previous pictures kept`,
@@ -306,6 +315,10 @@ export async function POST(request: Request): Promise<NextResponse> {
     publish,
     videos,
     mediaIds,
+    // Картинки в ТЕКСТЕ — по тому же плану: при неполной доставке остаются
+    // прежние, а не новые (новые освобождаются как «не дошедшие до поста», и
+    // ссылка на удалённый файл молча обнулялась бы).
+    inlineMediaIds: existingPost ? plan.inlineMediaIds : undefined,
     date: asText(body.date),
     publishedAt: asText(body.publishedAt),
     sectionId,

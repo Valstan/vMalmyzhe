@@ -23,14 +23,12 @@ from ..accounts import (
     register_user,
 )
 from ..auth import (
-    SESSION_TTL_SECONDS,
-    issue_session_token,
-    password_fragment,
+    session_cookie,
     session_cookie_name,
     verify_login_password,
 )
 from ..clock import utcnow
-from ..config import get_session_cookie_domain, get_session_cookie_secure
+from ..config import get_session_cookie_domain
 from ..db import session_scope
 from ._errors import account_error_response
 from ._limits import enforce_ip_rate
@@ -57,18 +55,23 @@ def cookie_domain() -> str | None:
 
 
 def set_session_cookie(response: Response, user) -> None:
-    """Выдать сессионную куку ЕСА."""
-    # password_hash nullable (соц-only аккаунты) — fragment от "".
-    token = issue_session_token(user.id, user.role, password_fragment(user.password_hash or ""))
+    """Выдать сессионную куку ЕСА.
+
+    Описание куки — одно место (app/auth.py::session_cookie): те же атрибуты
+    отдаются порталу во внутреннем API, и портал ставит куку ровно так же
+    (промт КАРМАНА #526).
+    """
+    cookie = session_cookie(user)
     response.set_cookie(
-        session_cookie_name(),
-        token,
-        max_age=SESSION_TTL_SECONDS,
-        httponly=True,
-        samesite="lax",
+        cookie["name"],
+        cookie["value"],
+        max_age=cookie["max_age"],
+        httponly=cookie["http_only"],
+        samesite=cookie["same_site"],
         # На проде cookie ходит только по HTTPS; локальный dev (http) выключает env'ом.
-        secure=get_session_cookie_secure(),
-        domain=cookie_domain(),
+        secure=cookie["secure"],
+        domain=cookie["domain"],
+        path=cookie["path"],
     )
 
 
@@ -94,7 +97,11 @@ async def login(request: Request, body: LoginIn, response: Response):
         # ответ на несуществующий логин приходил за ~0.002 мс против ~50 мс, и по
         # времени логини перебирались (промт КАРМАНА #422).
         ok = verify_login_password(body.password, user)
-        if not ok or not user.is_active:
+        # ``user is None`` — несуществующий логин. Проверка явная, а не «повезло»,
+        # что короткое замыкание `not ok` не дошло до ``user.is_active``: при
+        # «успешной» проверке по фиктивному хэшу обращение к None поднимало
+        # AttributeError → 500 вместо 401 (промт КАРМАНА #526).
+        if not ok or user is None or not user.is_active:
             raise HTTPException(status_code=401, detail="Неверный логин или пароль")
         user.last_login_at = utcnow()
         await session.commit()

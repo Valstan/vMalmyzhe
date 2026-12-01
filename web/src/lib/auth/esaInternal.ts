@@ -24,8 +24,14 @@ export type EsaUser = {
   role: string
 }
 
-// Описание cookie сессии ЕСА: портал ставит её как есть — с доменом зоны
-// (`.вмалмыже.рф`), чтобы вход был общим для всех сервисов экосистемы.
+// Описание cookie сессии ЕСА: портал ставит её ровно как её описал сервис.
+// Наша подпись тут ни при чём — значение ЕСА подписала сама.
+//
+// ⚠️ Атрибуты (httpOnly, sameSite, secure, path, domain, maxAge) берём из
+// описания, а не пишем у себя: правило «как выглядит кука сессии ЕСА» живёт
+// в сервисе (esa/app/auth.py::session_cookie), и две копии правила разъезжаются
+// (промт КАРМАНА #526). Старый сервис (без новых полей) — работает: значения
+// подставляются по умолчанию, как и раньше.
 export type EsaSessionCookie = {
   name: string
   value: string
@@ -33,6 +39,10 @@ export type EsaSessionCookie = {
   path: string
   secure: boolean
   max_age: number
+  /** httpOnly — сервис ЕСА (новое поле; у старого сервиса его нет). */
+  http_only?: boolean
+  /** sameSite — сервис ЕСА (новое поле; у старого сервиса его нет). */
+  same_site?: string
 }
 
 export type EsaService = {
