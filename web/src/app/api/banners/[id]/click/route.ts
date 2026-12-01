@@ -2,6 +2,7 @@ import { getPayload } from 'payload'
 import { NextResponse } from 'next/server'
 import config from '../../../../../payload.config'
 import { bannerTargetUrl } from '../../../../../lib/bannerLink'
+import { parseCanonicalInt } from '../../../../../lib/canonicalNumber'
 import { SITE_URL } from '../../../../../lib/site'
 
 // Клик по баннеру: инкремент счётчика + redirect на целевую ссылку
@@ -12,8 +13,12 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> },
 ): Promise<NextResponse> {
   const { id } = await params
-  const numericId = Number(id)
-  if (!Number.isInteger(numericId) || numericId <= 0) {
+  // Id — каноничная запись целого числа (одно правило на проект,
+  // lib/canonicalNumber.ts). Раньше тут был `Number(id)`, и «1.0», «0x1»,
+  // «1e0», « 1 » вели к тому же баннеру: адресов бесконечно много, и каждый
+  // из них накручивал счётчик кликов (промт КАРМАНА #446).
+  const numericId = parseCanonicalInt(id)
+  if (numericId === undefined) {
     return NextResponse.json({ error: 'not found' }, { status: 404 })
   }
 

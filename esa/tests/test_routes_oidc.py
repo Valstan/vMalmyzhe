@@ -427,6 +427,38 @@ async def test_logout_rejects_foreign_post_logout_uri(client, make_user, make_oa
     assert resp.headers["location"].startswith("/")
 
 
+async def test_logout_with_broken_port_is_not_500(client, make_user, make_oauth_client):
+    """Битый порт в адресе возврата — обычный отказ, а не 500.
+
+    Причина (промт КАРМАНА #446): ``urlsplit(...).port`` бросает ValueError на
+    порте вне диапазона («:99999») и на не-цифровом («:abc»), а адрес
+    ``post_logout_redirect_uri`` приходит извне. Необработанное исключение
+    уводило публичный маршрут в 500 вместо штатного «адрес вне зоны клиента →
+    страница входа».
+    """
+    await make_user()
+    await make_oauth_client(client_id="client-a", redirect_uris=[REDIRECT])
+    resp = await client.get(
+        "/oidc/logout",
+        params={
+            "client_id": "client-a",
+            "post_logout_redirect_uri": "https://client.example:99999/bye",
+        },
+    )
+    assert resp.status_code == 302
+    assert resp.headers["location"].startswith("/")
+
+    resp = await client.get(
+        "/oidc/logout",
+        params={
+            "client_id": "client-a",
+            "post_logout_redirect_uri": "https://client.example:notaport/bye",
+        },
+    )
+    assert resp.status_code == 302
+    assert resp.headers["location"].startswith("/")
+
+
 # ---------------------------------------------------------------------------
 # Auth-API страницы входа
 # ---------------------------------------------------------------------------

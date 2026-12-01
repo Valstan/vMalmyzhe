@@ -37,8 +37,9 @@ from urllib.parse import urlencode
 
 import httpx
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
-from sqlalchemy import func, select
+from sqlalchemy import select
 
+from ..accounts import find_user_by_email
 from ..auth import _secret  # секрет подписи — тот же, что у сессии
 from ..config import get_default_landing, get_issuer, get_vk_app_id, get_vk_redirect_uri
 from ..config import get_session_cookie_domain
@@ -141,11 +142,6 @@ def _host_shares_session(host: str) -> bool:
     if not bare:
         return False
     return host == bare or host.endswith("." + bare)
-
-
-def host_shares_session(host: str) -> bool:
-    """Публичная обёртка ``_host_shares_session``."""
-    return _host_shares_session(host)
 
 
 def safe_next(next_url: Optional[str]) -> str:
@@ -324,24 +320,23 @@ async def _backfill_email(session, row: RadarUser, email: Optional[str]) -> None
       то есть **500 на входе**, а не «claim не приехал». Проверяем до записи;
     * **не молчим.** Строка журнала обязательна: следующий ответ порталу должен
       быть фактом из лога, а не рассуждением.
+
+    Проверка занятости — ОДНО место на сервис (``app/accounts.py``,
+    ``find_user_by_email``): раньше та же проверка была написана здесь копией,
+    а в двух других местах (регистрация и создание аккаунта при ВК-входе) её
+    не было вовсе — и оба пути падали на уникальном индексе (500).
     """
     if not email or row.email:
         return
 
-    taken = (
-        await session.execute(
-            select(RadarUser.id).where(
-                func.lower(RadarUser.email) == email.lower(), RadarUser.id != row.id
-            )
-        )
-    ).scalar_one_or_none()
+    taken = await find_user_by_email(session, email, exclude_id=row.id)
     if taken is not None:
         # Тот же адрес у другого ряда — запись упала бы на уникальном индексе.
         # Вход важнее claim'а: пускаем, но оставляем след для разбора.
         audit.warning(
             "vk-login: email backfill skipped for sub=%s — address already held by id=%s",
             row.sub,
-            taken,
+            taken.id,
         )
         return
 
@@ -371,11 +366,7 @@ async def find_or_create_user(session, vk_user: Dict[str, Any]) -> RadarUser:
         return row
 
     if email:
-        by_email: Optional[RadarUser] = (
-            await session.execute(
-                select(RadarUser).where(func.lower(RadarUser.email) == email.lower())
-            )
-        ).scalar_one_or_none()
+        by_email = await find_user_by_email(session, email)
         # Привязка соц-личности к существующему аккаунту — только через
         # verified email (ADR-0002 §2: иначе захват аккаунта по чужому email).
         if by_email is not None and by_email.email_verified and by_email.is_active:
@@ -385,6 +376,16 @@ async def find_or_create_user(session, vk_user: Dict[str, Any]) -> RadarUser:
             await session.commit()
             audit.info("vk-login: linked vk_id=%s to sub=%s via email", vk_id, by_email.sub)
             return by_email
+        if by_email is not None:
+            # Адрес занят рядом, который связать нельзя (не подтверждён или
+            # отключён) — заводить второй ряд с тем же адресом нельзя: упало бы
+            # на уникальном индексе, то есть 500 на входе (промт КАРМАНА #446).
+            # Вход важнее claim'а: аккаунт создаём без адреса, след — в журнал.
+            audit.warning(
+                "vk-login: address already held by id=%s — new account created without email",
+                by_email.id,
+            )
+            email = None
 
     user = RadarUser(
         login=None,
@@ -416,7 +417,6 @@ __all__ = [
     "find_or_create_user",
     "get_issuer",
     "get_redirect_uri",
-    "host_shares_session",
     "safe_next",
     "sign_oauth_state",
     "verify_oauth_state",
