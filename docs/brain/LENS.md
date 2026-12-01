@@ -50,7 +50,7 @@
 | Коллекции | `web/src/collections/` | `Users`, `Media`, `Pages`, `Posts`, `Sections`, `Banners` | Схема контента |
 | Глобалы | `web/src/globals/` | `HomeContent`, `SiteHeader`, `SiteFooter` | Тексты главной, шапка, подвал |
 | Правила доступа | `web/src/access/` | `roles` (одно правило ролей), `adminOnly`, `adminOrEditor`, `adminOrSelf`, `authenticatedOrPublished` | Кто что может: право даёт **роль**, а не факт входа |
-| Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,nextPath,oidc,session,errors}`, `ingest`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `text`, `pageNumber`, `canonicalNumber`, `searchParams`, `likePattern`, `serial`, `RichText`, `format`, `safeRevalidate`, `withRetry`, `secretsVault`, `site`, `portal`, `slugParam`, `bannerLink`, `securityHeaders.mjs` | Общий стек веба |
+| Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,nextPath,oidc,session,errors}`, `ingest`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `text`, `pageNumber`, `canonicalNumber`, `searchParams`, `likePattern`, `serial`, `redirectTarget`, `RichText`, `format`, `safeRevalidate`, `withRetry`, `secretsVault`, `site`, `portal`, `slugParam`, `bannerLink`, `securityHeaders.mjs` | Общий стек веба |
 | Хуки | `web/src/hooks/` | `revalidateSiteContent`, `revalidatePost`, `revalidatePageDoc`, `revalidatePortal`, `populatePublishedAt` | ISR-ревалидация и даты |
 | API-маршруты | `web/src/app/api/` | вход (`start`, `callback`, `logout`, `me`, `password`, `vk-return`), `ingest/posts`, `banners/[id]/click` | Наш API (не Payload) |
 | Миграции | `web/src/migrations/` | Снапшоты схемы Payload (`*.ts` + `.sql`) | Схема БД на проде |
@@ -129,7 +129,8 @@
 | Статические страницы | `web/src/app/(frontend)/pages/[slug]/page.tsx` |
 | Поиск | `web/src/app/(frontend)/search/page.tsx` |
 | Вход на портале | `web/src/app/(frontend)/login/page.tsx` + `web/src/app/api/auth/*` |
-| Гард возврата (open-redirect) | `web/src/lib/auth/nextPath.ts` — **одно правило на все входы** (OIDC, пароль, ВК) |
+| Гард возврата (open-redirect) | `web/src/lib/auth/nextPath.ts` — **одно правило на все входы** (OIDC, пароль, ВК); само правило — `web/src/lib/redirectTarget.ts` (`safeInternalPath`) |
+| Правило «куда ведёт редирект» | `web/src/lib/redirectTarget.ts` — **одно правило на портал** (`safeInternalPath` — внутренний путь; `safeRedirectTarget` — путь от корня или полный http(s)-адрес). Ключевое: **управляющие символы (TAB/LF/CR) и обратный слэш не проходят** — разбор URL выбрасывает их ДО разбора, и «/\n//evil.example» становится адресом чужого дома |
 | Декодирование slug-параметра | `web/src/lib/slugParam.ts` — **одно правило на все страницы** (Next не декодирует путь; битая экранировка — 404, а не 500) |
 | Номер страницы пагинации | `web/src/lib/pageNumber.ts` — **одно правило на обе ленты** (только каноничная запись целого числа; «02»/«2.0»/«0x10» — 404, а не второй адрес того же контента). Само правило «число в адресе» — `web/src/lib/canonicalNumber.ts` (**одно на проект**: тот же закон и для id баннера) |
 | Id баннера (клик и счётчик) | `web/src/lib/canonicalNumber.ts` + `web/src/app/api/banners/[id]/click/route.ts` — id только в каноничной записи («1.0»/«0x1»/«1e0» — 404, и **счётчик кликов не накручивается**) |
@@ -137,7 +138,8 @@
 | Параметр запроса страницы | `web/src/lib/searchParams.ts` — **одно правило на все страницы** (повторяющийся ключ приходит из Next.js **массивом**: `?q=а&q=б` → `q` — массив; читаем **первый**, а не роняем страницу) |
 | Правила доступа и ролей | `web/src/access/roles.ts` — **одно правило** (персонал = админ или редактор; админ = только админ), хелперы `adminOnly`/`adminOrEditor`/`adminOrSelf`/`authenticatedOrPublished` — его потребители |
 | Базовый URL сайта | `web/src/lib/site.ts` (`SITE_URL`) — **одно правило** (robots.txt, sitemap.xml, метаданные, RSS) |
-| Ссылка баннера (куда ведёт клик) | `web/src/lib/bannerLink.ts` — путь от корня или полный http(s)-адрес; непригодная ссылка — 404 |
+| Ссылка баннера (куда ведёт клик) | `web/src/lib/bannerLink.ts` — правило общее с редиректом после входа: `web/src/lib/redirectTarget.ts` (`safeRedirectTarget`); непригодная ссылка — 404 |
+| Плеер видео ВК в тексте | `web/src/lib/RichText.tsx::vkEmbedUrl` — **одно правило**: это ссылка на видео ВКонтакте (хост `vk.com` или его поддомен, путь `/video{oid}_{id}`), а не «в адресе есть подстрока `vk.com/video`» |
 | Правила приёма контента | `web/src/lib/ingest.ts` — **одно место**: пригодность ссылки, тип картинки (SVG не храним), даты (повторная доставка сохраняет прежние), дедуп по заголовку, освобождение заменённых медиа, потолок размера файла |
 | Список картинок поста | `web/src/lib/ingest.ts::planMediaDelivery` — **одно правило на проект** (список картинок — целое: заменяется только полной доставкой; неполная доставка оставляет прежние картинки и их файлы; «без картинок» снимает обложку и галерею) |
 | Поиск по новостям (LIKE) | `web/src/lib/likePattern.ts` — **одно правило на проект** (пользовательский текст — литерал: `%`, `_` и `\` экранируются; условие поиска — тоже здесь) |
@@ -156,7 +158,7 @@
 | Внутренний API ЕСА | `esa/app/routes/internal.py` |
 | Хосты (кириллица и punycode) | `esa/app/hostnames.py` — **одно правило на сервис** (`ascii_host`: кириллический хост и его punycode — одно и то же) |
 | Пароли и вход ЕСА | `esa/app/auth.py` — хэши scrypt и `verify_login_password`: **стоимость ответа не выдаёт, есть ли логин** |
-| Лимит запросов по IP | `esa/app/config.py` (`ESA_RATE_PER_MIN`/`ESA_RATE_PER_DAY`) → `esa/app/rate_limit.py` — **одно правило на сервис** (fixed-window в памяти процесса) |
+| Лимит запросов по IP | `esa/app/config.py` (`ESA_RATE_PER_MIN`/`ESA_RATE_PER_DAY`) → `esa/app/rate_limit.py` — **одно правило на сервис** (fixed-window в памяти процесса); применение — `esa/app/routes/_limits.py` (`enforce_ip_rate`) и **на всех публичных маршрутах ЕСА**, включая вход и регистрацию (`/api/auth/login`, `/api/auth/register`); внутренний API (`/internal/*`) лимитом не ограничен намеренно |
 | Страницы ЕСА | `esa/app/routes/pages.py` + `esa/app/templates/` |
 | Безопасность/заголовки | `web/src/lib/securityHeaders.mjs` + `web/next.config.js` |
 | Редиректы легаси-URL | `web/src/middleware.ts` |
