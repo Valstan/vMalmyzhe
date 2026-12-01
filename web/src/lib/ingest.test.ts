@@ -1,17 +1,27 @@
 import { describe, expect, it } from 'vitest'
 
 import {
+  asText,
   buildContent,
   buildPostData,
+  fetchImage,
+  findDuplicateByTitle,
+  imageExtensionFor,
+  isHttpUrl,
   normalizeTitle,
   normalizeVideos,
-  resolveDate,
+  postMediaIds,
+  resolvePostDate,
   secretMatches,
+  selectStaleMediaIds,
+  titleFromText,
 } from './ingest'
 
 // Тесты написаны по следам двух багов, доехавших до прода 2026-08-03 через
 // полностью зелёные lint и typecheck (ревизия гейтов #104). Каждый блок ниже —
 // не «покрытие ради покрытия», а конкретная поломка, которую гейт не поймал.
+// Позже добавлены блоки по промту КАРМАНА #412 — обслуживание контура приёма
+// (разбор: docs/brain/sessions/2026-12-01-prompt-412-safe-maintenance.md).
 
 const base = {
   title: 'Заголовок',
@@ -68,7 +78,7 @@ describe('даты: публикуем датой оригинала, а не с
     expect(data.date).toBe(date)
   })
 
-  it('без publishedAt подставляется дата новости, а не «сейчас»', () => {
+  it('без publishedAt подставляется дата новости, а не «сегодня»', () => {
     // Пусто → хук populatePublishedAt проставил бы текущую дату, и новость
     // трёхдневной давности выглядела бы свежей.
     const data = buildPostData({ ...base, publish: true, date })
@@ -104,6 +114,16 @@ describe('видео', () => {
     const many = Array.from({ length: 9 }, (_, i) => `https://vk.com/video-1_${i}`)
     expect(normalizeVideos(many, warnings)).toHaveLength(5)
     expect(warnings.join()).toContain('truncated')
+  })
+
+  it('нестроковый заголовок видео не роняет доставку', () => {
+    // Заголовок приходит от источника и может оказаться числом: `title?.trim()`
+    // на числе — TypeError, то есть терялась вся новость, а не один ролик.
+    const warnings: string[] = []
+    const videos = normalizeVideos([{ url: 'https://vk.com/video-1_2', title: 42 }], warnings)
+    expect(videos).toHaveLength(1)
+    expect(videos[0].title).toBeUndefined()
+    expect(warnings).toHaveLength(0)
   })
 })
 
@@ -161,7 +181,9 @@ describe('картинки встраиваются в текст, а не ко�
 describe('дата без даты: запасное значение — момент доставки (12.09: 379 черновиков с null)', () => {
   const now = '2026-09-12T16:20:00.000Z'
   it('присланная дата важнее запасной', () => {
-    expect(resolveDate('2026-09-01T00:00:00.000Z', now)).toBe('2026-09-01T00:00:00.000Z')
+    expect(resolvePostDate('2026-09-01T00:00:00.000Z', undefined, now)).toBe(
+      '2026-09-01T00:00:00.000Z',
+    )
   })
   it('без даты — момент доставки, и он же уходит в publishedAt', () => {
     const data = buildPostData({ ...base, publish: true, nowIso: now })
@@ -173,9 +195,224 @@ describe('дата без даты: запасное значение — мом
   })
 })
 
+describe('повторная доставка: дата новости не «свежеет» (промт #412)', () => {
+  // Источник (шлюз Сарафана) дату обычно не присылает, и запасной датой
+  // становился момент доставки. Каждая передоставка делала новость свежей и
+  // сдвигала её в начало ленты (лента сортируется по -date).
+  const now = '2026-12-01T10:00:00.000Z'
+  const existing = { date: '2026-11-20T08:00:00.000Z', publishedAt: '2026-11-20T08:00:00.000Z' }
+
+  it('прежние даты сохраняются, если источник не прислал свою', () => {
+    const data = buildPostData({ ...base, publish: true, nowIso: now, existing })
+    expect(data.date).toBe('2026-11-20T08:00:00.000Z')
+    expect(data.publishedAt).toBe('2026-11-20T08:00:00.000Z')
+  })
+
+  it('дата источника важнее прежней', () => {
+    const data = buildPostData({
+      ...base,
+      publish: true,
+      nowIso: now,
+      existing,
+      date: '2026-11-25T08:00:00.000Z',
+    })
+    expect(data.date).toBe('2026-11-25T08:00:00.000Z')
+  })
+
+  it('дата публикации остаётся прежней: момент появления на сайте не переезжает', () => {
+    const data = buildPostData({
+      ...base,
+      publish: true,
+      nowIso: now,
+      existing,
+      date: '2026-11-25T08:00:00.000Z',
+    })
+    expect(data.publishedAt).toBe('2026-11-20T08:00:00.000Z')
+  })
+
+  it('без прежних дат поведение прежнее: запасная дата — момент доставки', () => {
+    const data = buildPostData({ ...base, publish: true, nowIso: now })
+    expect(data.date).toBe(now)
+  })
+})
+
 describe('дубль по заголовку от другого паблика', () => {
   it('нормализация: регистр, пробелы, хвосты', () => {
     expect(normalizeTitle('  Открытие «умной»   площадки ')).toBe('открытие «умной» площадки')
     expect(normalizeTitle('ОТКРЫТИЕ «УМНОЙ» ПЛОЩАДКИ')).toBe('открытие «умной» площадки')
+  })
+
+  it('другой регистр — тот же дубль', () => {
+    // Раньше выборка в базе сужалась точным `equals`, а в Postgres это
+    // регистрозависимое сравнение: такой пост до сравнения в коде не доходил.
+    const docs = [{ id: 1, title: 'Открытие «умной» площадки', source: { vkPostId: '-9_9' } }]
+    expect(findDuplicateByTitle(docs, 'ОТКРЫТИЕ «УМНОЙ» ПЛОЩАДКИ', '-1_2')?.id).toBe(1)
+  })
+
+  it('лишний пробел — тот же дубль', () => {
+    const docs = [{ id: 2, title: 'Открытие  «умной» площадки', source: { vkPostId: '-9_9' } }]
+    expect(findDuplicateByTitle(docs, 'Открытие «умной» площадки', '-1_2')?.id).toBe(2)
+  })
+
+  it('свой vkPostId дублем не считается', () => {
+    const docs = [{ id: 3, title: 'Открытие «умной» площадки', source: { vkPostId: '-1_2' } }]
+    expect(findDuplicateByTitle(docs, 'Открытие «умной» площадки', '-1_2')).toBeUndefined()
+  })
+
+  it('другой заголовок — не дубль', () => {
+    const docs = [{ id: 4, title: 'Другая новость', source: { vkPostId: '-9_9' } }]
+    expect(findDuplicateByTitle(docs, 'Открытие «умной» площадки', '-1_2')).toBeUndefined()
+  })
+})
+
+describe('освобождение заменённых медиа (промт #412)', () => {
+  it('прежние минус новые', () => {
+    expect(selectStaleMediaIds([11, 12, 13], [13, 14])).toEqual([11, 12])
+  })
+
+  it('обложка и галерея поста — его медиа', () => {
+    expect(postMediaIds({ cover: { id: 11 }, gallery: [{ id: 12 }, { id: 13 }] })).toEqual([
+      11, 12, 13,
+    ])
+  })
+
+  it('связь может прийти и просто id', () => {
+    expect(postMediaIds({ cover: 11, gallery: [12, 13] })).toEqual([11, 12, 13])
+  })
+})
+
+describe('пригодность ссылки — одно правило (промт #412)', () => {
+  it('http и https — пригодные', () => {
+    expect(isHttpUrl('https://vk.com/video-1_2')).toBe(true)
+    expect(isHttpUrl('http://cdn.vk.com/a.jpg')).toBe(true)
+  })
+
+  it('остальное — не пригодные', () => {
+    for (const url of [
+      'javascript:alert(1)',
+      '//evil.example/a.jpg',
+      'data:image/png;base64,AAA',
+      'ftp://example.test/a.jpg',
+      '/pages/reklama',
+      '',
+    ]) {
+      expect(isHttpUrl(url)).toBe(false)
+    }
+  })
+
+  it('нестрока — не значение поля', () => {
+    expect(asText('текст')).toBe('текст')
+    expect(asText(42)).toBeUndefined()
+    expect(asText(null)).toBeUndefined()
+  })
+})
+
+describe('тип картинки: расширение из типа, SVG не храним (промт #412)', () => {
+  it('известные растровые типы', () => {
+    expect(imageExtensionFor('image/jpeg')).toBe('jpg')
+    expect(imageExtensionFor('image/png')).toBe('png')
+    expect(imageExtensionFor('image/webp')).toBe('webp')
+    expect(imageExtensionFor('image/gif')).toBe('gif')
+  })
+
+  it('неизвестный растровый тип — своё расширение, а не «jpg»', () => {
+    expect(imageExtensionFor('image/avif')).toBe('avif')
+  })
+
+  it('SVG — документ со скриптами, его не храним', () => {
+    expect(imageExtensionFor('image/svg+xml')).toBeUndefined()
+  })
+
+  it('не картинка — не принимается', () => {
+    expect(imageExtensionFor('application/pdf')).toBeUndefined()
+    expect(imageExtensionFor('text/html')).toBeUndefined()
+  })
+})
+
+describe('заголовок из текста — срез по code point’ам (промт #412)', () => {
+  const loneSurrogates = (value: string): number =>
+    [...value].filter((ch) => {
+      const code = ch.codePointAt(0) ?? 0
+      return code >= 0xd800 && code <= 0xdfff
+    }).length
+
+  it('эмодзи не режется пополам', () => {
+    const title = titleFromText('😀😀', 3)
+    expect(title).toBe('😀😀')
+    expect(loneSurrogates(title)).toBe(0)
+  })
+
+  it('длинный текст обрезается с многоточием', () => {
+    expect(titleFromText('а'.repeat(100))).toBe(`${'а'.repeat(80)}…`)
+  })
+
+  it('короткий текст не трогаем', () => {
+    expect(titleFromText('Коротко')).toBe('Коротко')
+    expect(titleFromText('')).toBe('')
+  })
+})
+
+describe('потолок размера картинки — до чтения тела (промт #412)', () => {
+  const imageUrl = 'https://cdn.test/a.jpg'
+
+  it('Content-Length больше потолка — тело не читается вовсе', async () => {
+    // Тело-обманка: любое обращение к нему — провал теста. Значит, потолок
+    // проверяется ДО чтения: раньше файл целиком ложился в память процесса
+    // сайта, и только потом проверялся лимит.
+    let bodyTouched = 0
+    const fakeResponse = {
+      ok: true,
+      status: 200,
+      headers: new Headers({ 'content-length': '99999999', 'content-type': 'image/jpeg' }),
+      get body() {
+        bodyTouched++
+        throw new Error('тело ответа не должно читаться')
+      },
+      arrayBuffer: async () => {
+        bodyTouched++
+        throw new Error('тело ответа не должно читаться')
+      },
+    } as unknown as Response
+    const fetchImpl = async () => fakeResponse
+
+    await expect(
+      fetchImage(imageUrl, { maxBytes: 1024, timeoutMs: 1000, fetchImpl }),
+    ).rejects.toThrow(/too large/)
+    expect(bodyTouched).toBe(0)
+  })
+
+  it('тело без Content-Length больше потолка — обрыв на потоке', async () => {
+    const fetchImpl = async () =>
+      new Response(
+        new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new Uint8Array(2048))
+            controller.enqueue(new Uint8Array(2048))
+            controller.close()
+          },
+        }),
+        { headers: { 'content-type': 'image/jpeg' } },
+      )
+
+    await expect(
+      fetchImage(imageUrl, { maxBytes: 1024, timeoutMs: 1000, fetchImpl }),
+    ).rejects.toThrow(/too large/)
+  })
+
+  it('обычный файл приезжает байтами и типом', async () => {
+    const bytes = Buffer.from([1, 2, 3, 4, 5])
+    const fetchImpl = async () =>
+      new Response(bytes, { headers: { 'content-type': 'image/png; charset=binary' } })
+
+    const image = await fetchImage(imageUrl, { maxBytes: 1024, timeoutMs: 1000, fetchImpl })
+    expect(image.mime).toBe('image/png')
+    expect([...image.data]).toEqual([1, 2, 3, 4, 5])
+  })
+
+  it('ошибка ответа сервера — понятная причина', async () => {
+    const fetchImpl = async () => new Response(null, { status: 404 })
+    await expect(
+      fetchImage(imageUrl, { maxBytes: 1024, timeoutMs: 1000, fetchImpl }),
+    ).rejects.toThrow(/HTTP 404/)
   })
 })

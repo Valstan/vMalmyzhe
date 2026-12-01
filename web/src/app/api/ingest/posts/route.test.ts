@@ -1,0 +1,204 @@
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+// Приём контента: POST /api/ingest/posts — доставка от шлюза ВК в портал.
+//
+// Проверки по следам находок промта КАРМАНА #412 (разбор:
+// docs/brain/sessions/2026-12-01-prompt-412-safe-maintenance.md). Маршрут
+// ходит в базу, поэтому база здесь — подставная: проверяем решения маршрута,
+// а не работу Payload.
+
+const { find, create, update, remove, logger } = vi.hoisted(() => ({
+  find: vi.fn(),
+  create: vi.fn(),
+  update: vi.fn(),
+  remove: vi.fn(),
+  logger: { info: vi.fn(), warn: vi.fn(), error: vi.fn() },
+}))
+
+vi.mock('payload', () => ({
+  getPayload: vi.fn(async () => ({ find, create, update, delete: remove, logger })),
+}))
+vi.mock('../../../../payload.config', () => ({ default: {} }))
+
+import { POST } from './route'
+
+type PostDoc = {
+  id: number
+  title?: string | null
+  _status?: string
+  date?: string | null
+  publishedAt?: string | null
+  section?: unknown
+  cover?: unknown
+  gallery?: unknown
+  source?: { vkPostId?: string | null } | null
+}
+
+// Что отдаёт база: свой пост по vkPostId, «недавние» посты для поиска дубля и
+// посты, ссылающиеся на медиа.
+let byVkPostId: PostDoc[] = []
+let recent: PostDoc[] = []
+let referencing: PostDoc[] = []
+
+const setupFind = () => {
+  find.mockImplementation(
+    async ({ collection, where }: { collection: string; where?: Record<string, unknown> }) => {
+      if (collection === 'sections') return { docs: [] }
+      if (collection === 'banners') return { docs: [] }
+      if (collection === 'pages') return { docs: [] }
+      if (where?.['source.vkPostId']) return { docs: byVkPostId }
+      if (where?.createdAt) return { docs: recent }
+      if (where?.or) return { docs: referencing }
+      return { docs: [] }
+    },
+  )
+}
+
+const deliver = async (body: Record<string, unknown>): Promise<Response> =>
+  POST(
+    new Request('https://portal.example/api/ingest/posts', {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        'x-gateway-key': 'delivery-key',
+        'x-publish-key': 'publish-key',
+      },
+      body: JSON.stringify(body),
+    }),
+  )
+
+const validPost = {
+  vkPostId: '-1_2',
+  sourceUrl: 'https://vk.com/wall-1_2',
+  text: 'Текст новости.',
+}
+
+describe('POST /api/ingest/posts', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.stubEnv('GATEWAY_KEY_VMALMYZHE', 'delivery-key')
+    vi.stubEnv('INGEST_PUBLISH_KEY', 'publish-key')
+    byVkPostId = []
+    recent = []
+    referencing = []
+    setupFind()
+    create.mockImplementation(async ({ collection }: { collection: string }) =>
+      collection === 'media' ? { id: 20 } : { id: 77 },
+    )
+    update.mockResolvedValue({ id: 5 })
+    // Сеть в тестах не нужна: картинка «приезжает» маленькой картинкой.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(Buffer.from([1, 2, 3]), {
+            headers: { 'content-type': 'image/jpeg' },
+          }),
+      ),
+    )
+  })
+
+  it('без ключа доставки — 401', async () => {
+    const res = await POST(
+      new Request('https://portal.example/api/ingest/posts', {
+        method: 'POST',
+        body: JSON.stringify(validPost),
+      }),
+    )
+    expect(res.status).toBe(401)
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('ссылка на оригинал не с http-схемой — 400, а не ссылка в href на сайте', async () => {
+    // Значение sourceUrl уходит в href карточки новости и в JSON-LD.
+    const res = await deliver({ ...validPost, sourceUrl: 'javascript:alert(1)' })
+    expect(res.status).toBe(400)
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('повторная доставка без даты сохраняет прежние даты поста', async () => {
+    byVkPostId = [
+      {
+        id: 5,
+        _status: 'draft',
+        date: '2026-11-20T08:00:00.000Z',
+        publishedAt: '2026-11-20T08:00:00.000Z',
+        section: { id: 2 },
+        source: { vkPostId: '-1_2' },
+      },
+    ]
+
+    const res = await deliver(validPost)
+    expect(res.status).toBe(200)
+    const data = update.mock.calls[0][0].data
+    expect(data.date).toBe('2026-11-20T08:00:00.000Z')
+    expect(data.publishedAt).toBe('2026-11-20T08:00:00.000Z')
+  })
+
+  it('заменённые медиа удаляются, а те, на которые есть ссылка, — нет', async () => {
+    byVkPostId = [
+      {
+        id: 5,
+        _status: 'draft',
+        date: '2026-11-20T08:00:00.000Z',
+        section: { id: 2 },
+        cover: { id: 11 },
+        gallery: [{ id: 12 }],
+        source: { vkPostId: '-1_2' },
+      },
+    ]
+    // На картинку 12 ссылается другой пост — удалять её нельзя.
+    referencing = [{ id: 9, cover: null, gallery: [{ id: 12 }] }]
+
+    const res = await deliver({ ...validPost, images: ['https://cdn.test/a.jpg'] })
+    expect(res.status).toBe(200)
+    expect(remove).toHaveBeenCalledTimes(1)
+    expect(remove).toHaveBeenCalledWith({ collection: 'media', id: 11 })
+  })
+
+  it('дубль по заголовку в другом регистре — пропускается', async () => {
+    recent = [
+      { id: 9, title: 'Открытие «умной» площадки', source: { vkPostId: '-9_9' } },
+    ]
+
+    const res = await deliver({
+      ...validPost,
+      title: 'ОТКРЫТИЕ «УМНОЙ» ПЛОЩАДКИ',
+    })
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    expect(json.created).toBe(false)
+    expect(json.duplicateOf).toBe(9)
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('нестроковый заголовок видео не роняет доставку', async () => {
+    const res = await deliver({ ...validPost, videos: [{ url: 'https://vk.com/video-1_2', title: 42 }] })
+    expect(res.status).toBe(201)
+    const json = await res.json()
+    expect(json.created).toBe(true)
+    expect(json.warnings.join()).not.toContain('invalid url')
+  })
+
+  it('новый пост создаётся с датой доставки, если источник дату не прислал', async () => {
+    const res = await deliver(validPost)
+    expect(res.status).toBe(201)
+    const data = create.mock.calls.at(-1)?.[0].data
+    expect(typeof data.date).toBe('string')
+    expect(data.publishedAt).toBe(data.date)
+  })
+
+  it('публикация без ключа публикации — пост остаётся черновиком', async () => {
+    const res = await POST(
+      new Request('https://portal.example/api/ingest/posts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-gateway-key': 'delivery-key' },
+        body: JSON.stringify({ ...validPost, publish: true }),
+      }),
+    )
+    expect(res.status).toBe(201)
+    const json = await res.json()
+    expect(json.published).toBe(false)
+    expect(json.warnings.join()).toContain('publish ignored')
+  })
+})
