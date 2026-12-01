@@ -18,6 +18,7 @@ from app.auth import hash_password, issue_session_token, password_fragment
 from app.db import Base, configure, dispose, get_sessionmaker
 from app.main import create_app
 from app.models import OAuthClient, RadarUser
+from app.rate_limit import get_limiter
 
 TEST_ISSUER = "https://xn--b1ae3a1a.xn--80adkdyec4j.xn--p1ai"
 TEST_WEB_SECRET = "test-web-secret-esa"
@@ -51,6 +52,24 @@ def env(tmp_path_factory) -> None:
     os.environ.pop("SESSION_COOKIE_DOMAIN", None)
     # Регистрация открыта по умолчанию; тесты с инвайтом включают его сами.
     os.environ.pop("ESA_INVITE_CODE", None)
+
+
+@pytest.fixture(autouse=True)
+def reset_rate_limiter():
+    """Счётчики лимита — в памяти процесса: сбрасываем их перед каждым тестом.
+
+    Почему это нужно. Лимитер — один на процесс (``app/rate_limit.py``), а тесты
+    ходят с одного и того же адреса (127.0.0.1). Без сброса тесты делили бы
+    один счётчик, и «кому достался 429» решал бы порядок выполнения: набор
+    тестов мог бы позеленеть или покраснеть от перестановки файлов. Лимит по
+    IP — правило сервиса, а не свойство тестовой машины.
+
+    Сброс делаем и ДО, и ПОСЛЕ теста — чтобы тест не оставлял счётчик
+    выбранным для следующего.
+    """
+    get_limiter().reset()
+    yield
+    get_limiter().reset()
 
 
 @pytest.fixture

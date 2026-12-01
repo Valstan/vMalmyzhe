@@ -19,9 +19,32 @@ type LexRoot = { root?: { children?: LexNode[] } }
 // Встраиваемый плеер ВК: vk.com/video{oid}_{id} → video_ext.php (публичные
 // видео проигрываются без hash). Если отдающий приложил player-URL
 // (vk.com/video_ext.php?oid=…&id=…&hash=…) — используем как есть.
+//
+// ⚠️ Правило — «это ссылка на видео ВКонтакте», а не «в адресе есть подстрока
+// 'vk.com/video'» (промт КАРМАНА #509). Прежняя регулярка искала подстроку в
+// ЛЮБОМ месте адреса, и любой URL с хвостом вида '…/vk.com/video1_2' молча
+// превращался в iframe-плеер ВКонтакте: человек кликал по ссылке, а попадал
+// в видеоплеер (или наоборот — ссылка на чужой сайт с таким хвостом в адресе
+// уводила в iframe vk.com). Теперь сверяются ХОСТ (vk.com или его
+// поддомен) и ПУТЬ ('/video{oid}_{id}'); адрес без схемы ('vk.com/video1_2')
+// разбирается как 'https://vk.com/video1_2' — как было.
+const VK_EMBED_PATH = /^\/video(-?\d+)_(\d+)(?:[/?#]|$)/i
+
 export function vkEmbedUrl(url: string): string | null {
   if (/^https?:\/\/vk\.com\/video_ext\.php/i.test(url)) return url
-  const m = /vk\.com\/video(-?\d+)_(\d+)/i.exec(url)
+  let host: string
+  let path: string
+  try {
+    const parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(url) ? url : `https://${url}`)
+    host = parsed.hostname.toLowerCase()
+    path = parsed.pathname
+  } catch {
+    return null
+  }
+  // 'vk.com' и его поддомены ('m.vk.com'). 'evilvk.com' и 'vk.com.evil.com' —
+  // не то и не другое: суффикс проверяем по точке.
+  if (host !== 'vk.com' && !host.endsWith('.vk.com')) return null
+  const m = VK_EMBED_PATH.exec(path)
   if (!m) return null
   return `https://vk.com/video_ext.php?oid=${m[1]}&id=${m[2]}`
 }
