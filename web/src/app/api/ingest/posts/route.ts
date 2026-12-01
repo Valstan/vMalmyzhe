@@ -1,11 +1,19 @@
-import { getPayload } from 'payload'
+import { getPayload, type Payload, type Where } from 'payload'
 import { NextResponse } from 'next/server'
 import config from '../../../../payload.config'
 import {
+  asText,
   buildPostData,
-  normalizeTitle,
+  fetchImage,
+  findDuplicateByTitle,
+  imageExtensionFor,
+  isHttpUrl,
   normalizeVideos,
+  postMediaIds,
   secretMatches,
+  selectStaleMediaIds,
+  titleFromText,
+  toMediaId,
   type IncomingVideo,
 } from '../../../../lib/ingest'
 
@@ -56,6 +64,11 @@ const MAX_IMAGES = 10
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024
 const FETCH_TIMEOUT_MS = 20_000
 
+// Окно и глубина просмотра для поиска дубля по заголовку. Окно — неделя (как
+// и раньше), глубина — предохранитель: постов за неделю на портале единицы.
+const DEDUP_WINDOW_DAYS = 7
+const DEDUP_SCAN_LIMIT = 200
+
 // Право публиковать — отдельный секрет, не тот, которым авторизуется доставка.
 const mayPublish = (request: Request): boolean =>
   secretMatches(request.headers.get('x-publish-key') ?? '', process.env.INGEST_PUBLISH_KEY)
@@ -68,9 +81,58 @@ const isAuthorized = (request: Request): boolean => {
   return secretMatches(given, process.env.GATEWAY_KEY_VMALMYZHE)
 }
 
-const extFromMime = (mime: string): string =>
-  ({ 'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/gif': 'gif' })[mime] ??
-  'jpg'
+// Медиа, на которые ещё кто-то ссылается: пост (обложка и галерея), баннер
+// (картинка), страница (картинка). Проверка обязательна: внешние ключи на
+// media — `set null` (обложка, баннер, страница) и `cascade` (галерея), то
+// есть удаление файла, который ещё где-то нужен, МОЛЧА убрал бы картинку с
+// чужого места — без единой ошибки.
+const findReferencedMediaIds = async (
+  payload: Payload,
+  ids: number[],
+): Promise<Set<number>> => {
+  const referenced = new Set<number>()
+  if (!ids.length) return referenced
+
+  const postRefs: Where[] = []
+  for (const id of ids) {
+    postRefs.push({ cover: { equals: id } })
+    postRefs.push({ gallery: { equals: id } })
+  }
+  const posts = await payload.find({
+    collection: 'posts',
+    where: { or: postRefs },
+    draft: true,
+    limit: 100,
+    pagination: false,
+  })
+  for (const post of posts.docs) {
+    for (const id of postMediaIds(post)) referenced.add(id)
+  }
+
+  const banners = await payload.find({
+    collection: 'banners',
+    where: { or: ids.map((id) => ({ image: { equals: id } })) },
+    limit: 100,
+    pagination: false,
+  })
+  for (const banner of banners.docs) {
+    const id = toMediaId(banner.image)
+    if (id !== undefined) referenced.add(id)
+  }
+
+  const pages = await payload.find({
+    collection: 'pages',
+    where: { or: ids.map((id) => ({ heroImage: { equals: id } })) },
+    limit: 100,
+    pagination: false,
+  })
+  for (const page of pages.docs) {
+    const id = toMediaId(page.heroImage)
+    if (id !== undefined) referenced.add(id)
+  }
+
+  return referenced
+}
 
 export async function POST(request: Request): Promise<NextResponse> {
   if (!process.env.GATEWAY_KEY_VMALMYZHE) {
@@ -102,11 +164,19 @@ export async function POST(request: Request): Promise<NextResponse> {
   const sourceUrl = typeof body.sourceUrl === 'string' ? body.sourceUrl.trim() : ''
   const text = typeof body.text === 'string' ? body.text.trim() : ''
   const title =
-    (typeof body.title === 'string' && body.title.trim()) ||
-    (text ? `${text.slice(0, 80)}${text.length > 80 ? '…' : ''}` : '')
+    (typeof body.title === 'string' && body.title.trim()) || titleFromText(text)
 
   if (!vkPostId) return NextResponse.json({ error: 'vkPostId is required' }, { status: 400 })
   if (!sourceUrl) return NextResponse.json({ error: 'sourceUrl is required' }, { status: 400 })
+  // Ссылка на оригинал уходит в href на карточке новости («Источник: …») и в
+  // JSON-LD. Схему проверяем на границе: значение из источника не должно
+  // становиться исполняемым адресом на нашем домене.
+  if (!isHttpUrl(sourceUrl)) {
+    return NextResponse.json(
+      { error: 'sourceUrl must be an http(s) URL' },
+      { status: 400 },
+    )
+  }
   if (!title) return NextResponse.json({ error: 'title or text is required' }, { status: 400 })
 
   const payload = await getPayload({ config })
@@ -151,19 +221,22 @@ export async function POST(request: Request): Promise<NextResponse> {
   // Дубль той же новости от другого паблика: тот же заголовок за последние
   // 7 дней под другим vkPostId. Не создаём и медиа не качаем — отвечаем,
   // чей это дубль. Повторная доставка СВОЕГО vkPostId сюда не попадает.
+  //
+  // Выборка — по окну даты, а не по точному заголовку: `equals` в Postgres
+  // сравнивает строки регистрозависимо, поэтому варианты «другой регистр» и
+  // «лишний пробел» до сравнения в коде просто не доходили.
   if (!existingPost) {
-    const weekAgo = new Date(Date.now() - 7 * 24 * 3600 * 1000).toISOString()
-    const sameTitle = await payload.find({
+    const weekAgo = new Date(
+      Date.now() - DEDUP_WINDOW_DAYS * 24 * 3600 * 1000,
+    ).toISOString()
+    const recent = await payload.find({
       collection: 'posts',
-      where: {
-        and: [{ title: { equals: title } }, { createdAt: { greater_than: weekAgo } }],
-      },
+      where: { createdAt: { greater_than: weekAgo } },
       draft: true,
-      limit: 5,
+      sort: '-createdAt',
+      limit: DEDUP_SCAN_LIMIT,
     })
-    const dup = sameTitle.docs.find(
-      (p) => p.source?.vkPostId !== vkPostId && normalizeTitle(p.title) === normalizeTitle(title),
-    )
+    const dup = findDuplicateByTitle(recent.docs, title, vkPostId)
     if (dup) {
       warnings.push(`duplicate title of post ${dup.id} (${dup.source?.vkPostId}); skipped`)
       return NextResponse.json(
@@ -181,26 +254,26 @@ export async function POST(request: Request): Promise<NextResponse> {
   const mediaIds: number[] = []
   for (const [index, image] of images.entries()) {
     const url = typeof image === 'string' ? image : image?.url
-    const alt = typeof image === 'object' && image?.alt ? image.alt : title
-    if (!url || !/^https?:\/\//i.test(url)) {
+    const alt = asText(typeof image === 'object' ? image?.alt : undefined) || title
+    if (!url || typeof url !== 'string' || !isHttpUrl(url)) {
       warnings.push(`image ${index}: invalid url`)
       continue
     }
     try {
-      const response = await fetch(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) })
-      if (!response.ok) throw new Error(`HTTP ${response.status}`)
-      const mime = response.headers.get('content-type')?.split(';')[0]?.trim() || 'image/jpeg'
-      if (!mime.startsWith('image/')) throw new Error(`not an image: ${mime}`)
-      const data = Buffer.from(await response.arrayBuffer())
-      if (data.length > MAX_IMAGE_BYTES) throw new Error(`too large: ${data.length} bytes`)
+      const { data: bytes, mime } = await fetchImage(url, {
+        maxBytes: MAX_IMAGE_BYTES,
+        timeoutMs: FETCH_TIMEOUT_MS,
+      })
+      const extension = imageExtensionFor(mime)
+      if (!extension) throw new Error(`unsupported image type: ${mime}`)
       const media = await payload.create({
         collection: 'media',
         data: { alt },
         file: {
-          data,
+          data: bytes,
           mimetype: mime,
-          name: `vk-${vkPostId.replace(/[^\w-]/g, '_')}-${index}.${extFromMime(mime)}`,
-          size: data.length,
+          name: `vk-${vkPostId.replace(/[^\w-]/g, '_')}-${index}.${extension}`,
+          size: bytes.length,
         },
       })
       mediaIds.push(media.id)
@@ -217,12 +290,23 @@ export async function POST(request: Request): Promise<NextResponse> {
     publish,
     videos,
     mediaIds,
-    date: body.date,
-    publishedAt: body.publishedAt,
+    date: asText(body.date),
+    publishedAt: asText(body.publishedAt),
     sectionId,
     nowIso: new Date().toISOString(),
+    // Прежние даты поста: если источник не прислал дату, новость не должна
+    // «свежеть» от каждой передоставки (запасная дата = момент доставки).
+    existing: existingPost
+      ? { date: existingPost.date, publishedAt: existingPost.publishedAt }
+      : undefined,
   })
-  if (!body.date) warnings.push('date missing: set to delivery time')
+  if (!body.date) {
+    warnings.push(
+      existingPost
+        ? 'date missing: kept the previous one'
+        : 'date missing: set to delivery time',
+    )
+  }
 
   if (existingPost) {
     // Draft уже есть — обновляем содержимое (правки поста в ВК доезжают),
@@ -233,6 +317,7 @@ export async function POST(request: Request): Promise<NextResponse> {
     // ручное исправление мисклассификации откатывается следующей же доставкой
     // того же vkPostId. Пустую рубрику дозаполнить можно: так пост, приехавший
     // с ещё не заведённым slug'ом, получит её, когда рубрика появится.
+    const oldMediaIds = postMediaIds(existingPost)
     const updated = await payload.update({
       collection: 'posts',
       id: existingPost.id,
@@ -243,6 +328,27 @@ export async function POST(request: Request): Promise<NextResponse> {
       },
       draft: !publish,
     })
+
+    // Освобождение заменённых файлов: прежние картинки поста больше ему не
+    // принадлежат, а коллекция media осиротевшие файлы сама не убирает (на
+    // каждый файл ещё три размера). Удаляем только то, на что больше никто
+    // не ссылается, — иначе FK сделает это молча и картинка исчезнет с чужого
+    // места без единой ошибки.
+    const stale = selectStaleMediaIds(oldMediaIds, mediaIds)
+    if (stale.length) {
+      const referenced = await findReferencedMediaIds(payload, stale)
+      for (const id of stale) {
+        if (referenced.has(id)) continue
+        try {
+          await payload.delete({ collection: 'media', id })
+        } catch (error) {
+          warnings.push(
+            `media ${id}: not deleted: ${error instanceof Error ? error.message : 'delete failed'}`,
+          )
+        }
+      }
+    }
+
     return NextResponse.json(
       { created: false, updated: true, published: publish, id: updated.id, warnings },
       { status: 200 },

@@ -12,6 +12,64 @@ export type LexNode = { [k: string]: unknown; type: string; version: number }
 
 const MAX_VIDEOS = 5
 
+// ---------------------------------------------------------------------------
+// Правила границы доставки
+//
+// Всё, что приходит от источника, проверяется здесь — на границе, до записи
+// в базу. Причины конкретные (разбор:
+// docs/brain/sessions/2026-12-01-prompt-412-safe-maintenance.md):
+//   * нестроковое значение от источника роняло доставку целиком (500);
+//   * ссылка без проверки схемы попадала в href на странице новости;
+//   * регулярка «пригодная ссылка» была написана двумя копиями.
+// ---------------------------------------------------------------------------
+
+// Ссылка пригодна: http(s). Одно правило на картинки, видео и ссылку на
+// оригинал (вместо трёх копий регулярки в двух файлах).
+export const isHttpUrl = (value: string): boolean => /^https?:\/\//i.test(value)
+
+// Строка из входящего значения: нестрока (число, объект) — не значение поля.
+// Причина: `videos[].title` не строка → `title?.trim()` → TypeError,
+// `images[].alt` не строка → ошибка валидации Payload, `date` не строка →
+// ошибка валидации поля даты. Любой из этих случаев ронял доставку поста
+// целиком, а не «привозил новость без одной детали».
+export const asText = (value: unknown): string | undefined =>
+  typeof value === 'string' ? value : undefined
+
+// Тип картинки → расширение файла.
+const IMAGE_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/gif': 'gif',
+}
+
+// Расширение файла картинки по её типу; undefined — тип не принимаем.
+//
+// Причина: правило было размазано — карта расширений в маршруте и проверка
+// «image/*» рядом с ней. Вместе они принимали SVG (документ со скриптами,
+// который наш домен отдавать не должен) и называли его `.jpg`.
+// Неизвестные растровые типы (AVIF, HEIC) принимаем — расширение выводится из
+// типа, а не подставляется «jpg».
+export const imageExtensionFor = (mime: string): string | undefined => {
+  const type = mime.trim().toLowerCase()
+  if (!type.startsWith('image/')) return undefined
+  if (type === 'image/svg+xml') return undefined
+  const known = IMAGE_EXTENSIONS[type]
+  if (known) return known
+  const subtype = type.slice('image/'.length).replace(/[^a-z0-9]/g, '')
+  return subtype || undefined
+}
+
+// Заголовок из текста поста: срез по code point'ам, а не по code unit'ам.
+//
+// Причина: `slice()` режет UTF-16 и на границе может оставить «одинокого
+// сурогат» (эмодзи) — в базу он уходит как U+FFFD, в заголовке остаётся мусор.
+export const titleFromText = (text: string, max = 80): string => {
+  if (!text) return ''
+  const chars = Array.from(text)
+  return chars.length > max ? `${chars.slice(0, max).join('')}…` : text
+}
+
 const textNode = (text: string): LexNode => ({
   type: 'text',
   detail: 0,
@@ -128,11 +186,16 @@ export const normalizeVideos = (
       break
     }
     const url = typeof item === 'string' ? item : item?.url
-    if (!url || !/^https?:\/\//i.test(url)) {
+    if (!url || typeof url !== 'string' || !isHttpUrl(url)) {
       warnings.push(`video ${index}: invalid url`)
       continue
     }
-    videos.push({ url, title: typeof item === 'object' ? item?.title : undefined })
+    // Заголовок видео — строка или ничего: нестрока роняла всю доставку
+    // (title?.trim() → TypeError), то есть терялась сама новость.
+    videos.push({
+      url,
+      title: asText(typeof item === 'object' ? item?.title : undefined),
+    })
   }
   return videos
 }
@@ -159,14 +222,28 @@ export type PostDataInput = {
   // «Сейчас» приёмника — запасная дата, когда источник не прислал свою.
   // Параметр, а не Date.now(): тест фиксирует значение.
   nowIso?: string
+  // Прежние даты поста — для повторной доставки (см. resolvePostDate).
+  existing?: ExistingPostDates
 }
 
-// Дата новости: присланная, иначе момент доставки. Конвейер Сарафана шлёт
-// посты без `date` (12.09: 379 черновиков с date=null), а лента сортируется по
-// `-date` — без запасного значения такие посты выпадают из порядка и без даты
-// на карточке. Доставка идёт 2–3 раза в сутки, ошибка запасной даты — до суток.
-export const resolveDate = (date: string | undefined, nowIso?: string): string | undefined =>
-  date || nowIso
+// Прежние даты поста (повторная доставка того же vkPostId).
+export type ExistingPostDates = {
+  date?: string | null
+  publishedAt?: string | null
+}
+
+// Дата новости: дата источника → прежняя дата поста (повторная доставка) →
+// момент доставки (новый пост).
+//
+// Причина прежней даты: источник (шлюз Сарафана) дату обычно не присылает
+// (12.09: 379 черновиков с date=null), и запасной датой становился момент
+// доставки. При повторной доставке это делало новость «свежей» и сдвигало её
+// в начало ленты (лента сортируется по -date).
+export const resolvePostDate = (
+  date: string | undefined,
+  existing?: ExistingPostDates,
+  nowIso?: string,
+): string | undefined => date || existing?.date || nowIso
 
 // Дубль по заголовку: одна новость от разных пабликов района приходит под
 // разными vkPostId с одинаковым заголовком классификатора (12.09: 7 из 379).
@@ -175,25 +252,142 @@ export const resolveDate = (date: string | undefined, nowIso?: string): string |
 export const normalizeTitle = (title: string): string =>
   title.trim().toLowerCase().replace(/\s+/g, ' ')
 
+// Документ поста в том виде, в каком нужен поиску дубля.
+export type PostDocLike = {
+  id: number | string
+  title?: string | null
+  source?: { vkPostId?: string | null } | null
+}
+
+// Поиск дубля по нормализованному заголовку.
+//
+// Причина: сравнение нормализованных заголовков было недостижимым — выборка
+// в базе сужалась точным `equals`, а в Postgres это `eq`, сравнение строк
+// регистрозависимое (см. operatorMap в @payloadcms/drizzle: `equals: eq`,
+// `like: ilike`). Значит, до сравнения доходили только дословно совпадающие
+// заголовки, а варианты «другой регистр» и «лишний пробел» проходили мимо.
+export const findDuplicateByTitle = <T extends PostDocLike>(
+  docs: T[],
+  title: string,
+  vkPostId: string,
+): T | undefined => {
+  const wanted = normalizeTitle(title)
+  return docs.find(
+    (doc) => doc.source?.vkPostId !== vkPostId && normalizeTitle(doc.title ?? '') === wanted,
+  )
+}
+
+// Идентификатор медиа из связи: связь может прийти и объектом (раскрыта), и
+// самим id.
+export const toMediaId = (value: unknown): number | undefined => {
+  if (typeof value === 'number') return value
+  if (value && typeof value === 'object' && 'id' in value) {
+    const id = (value as { id?: unknown }).id
+    if (typeof id === 'number') return id
+    if (typeof id === 'string' && /^\d+$/.test(id)) return Number(id)
+  }
+  return undefined
+}
+
+// Медиа поста: обложка + галерея.
+export const postMediaIds = (post: { cover?: unknown; gallery?: unknown }): number[] => {
+  const ids: number[] = []
+  const cover = toMediaId(post.cover)
+  if (cover !== undefined) ids.push(cover)
+  const gallery = Array.isArray(post.gallery) ? post.gallery : []
+  for (const item of gallery) {
+    const id = toMediaId(item)
+    if (id !== undefined) ids.push(id)
+  }
+  return ids
+}
+
+// Медиа, которые после обновления остались не у этого поста: прежние минус
+// новые. Ровно эти файлы и подлежат освобождению.
+export const selectStaleMediaIds = (oldIds: number[], newIds: number[]): number[] =>
+  oldIds.filter((id) => !newIds.includes(id))
+
+export type FetchedImage = { data: Buffer; mime: string }
+
+type FetchLike = (url: string, init?: RequestInit) => Promise<Response>
+
+// Чтение тела ответа потоком с потолком по размеру.
+const readCapped = async (response: Response, maxBytes: number): Promise<Buffer> => {
+  const body = response.body
+  if (!body) {
+    const data = Buffer.from(await response.arrayBuffer())
+    if (data.length > maxBytes) throw new Error(`too large: ${data.length} bytes`)
+    return data
+  }
+  const reader = body.getReader()
+  const chunks: Buffer[] = []
+  let size = 0
+  try {
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      size += value.byteLength
+      if (size > maxBytes) {
+        await reader.cancel()
+        throw new Error(`too large: ${size} bytes`)
+      }
+      chunks.push(Buffer.from(value))
+    }
+  } finally {
+    reader.releaseLock()
+  }
+  return Buffer.concat(chunks)
+}
+
+// Скачивание картинки с потолком по размеру.
+//
+// Причина: раньше файл целиком читался в память (`arrayBuffer()`), и только
+// потом проверялся потолок — картинка на сотни мегабайт успевала лечь в память
+// процесса Next, который обслуживает сайт целиком. Теперь потолок проверяется
+// по Content-Length ДО чтения, а тело читается потоком с остановкой при
+// превышении.
+export const fetchImage = async (
+  url: string,
+  {
+    maxBytes,
+    timeoutMs,
+    fetchImpl = fetch as FetchLike,
+  }: { maxBytes: number; timeoutMs: number; fetchImpl?: FetchLike },
+): Promise<FetchedImage> => {
+  const response = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) })
+  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  const mime = response.headers.get('content-type')?.split(';')[0]?.trim() || 'image/jpeg'
+  const declared = response.headers.get('content-length')
+  if (declared && Number(declared) > maxBytes) {
+    throw new Error(`too large: ${declared} bytes`)
+  }
+  const data = await readCapped(response, maxBytes)
+  return { data, mime }
+}
+
 // Тело документа для payload.create/update.
 //
 // ⚠️ `_status` здесь не украшение: при включённых versions.drafts Payload берёт
 // состояние документа именно отсюда, а аргумент `draft` сам по себе НЕ
 // публикует. Без этой строки пост молча остаётся черновиком при HTTP 201.
-export const buildPostData = (input: PostDataInput) => ({
-  ...(input.publish ? { _status: 'published' as const } : {}),
-  title: input.title,
-  date: resolveDate(input.date, input.nowIso),
-  // Дата публикации = дата оригинала, если её прислали: иначе хук
-  // populatePublishedAt проставит «сегодня», и трёхдневная новость
-  // выглядела бы свежей.
-  publishedAt: input.publishedAt || resolveDate(input.date, input.nowIso),
-  section: input.sectionId,
-  content:
-    input.text || input.videos.length || input.mediaIds.length
-      ? buildContent(input.text, input.videos, input.mediaIds)
-      : undefined,
-  cover: input.mediaIds[0],
-  gallery: input.mediaIds.length ? input.mediaIds : undefined,
-  source: { vkPostId: input.vkPostId, sourceUrl: input.sourceUrl },
-})
+export const buildPostData = (input: PostDataInput) => {
+  const date = resolvePostDate(input.date, input.existing, input.nowIso)
+  return {
+    ...(input.publish ? { _status: 'published' as const } : {}),
+    title: input.title,
+    date,
+    // Дата публикации = дата оригинала, если её прислали: иначе хук
+    // populatePublishedAt проставит «сегодня», и трёхдневная новость
+    // выглядела бы свежей. При повторной доставке без даты от источника
+    // остаётся прежняя дата публикации, а не момент доставки.
+    publishedAt: input.publishedAt || input.existing?.publishedAt || date,
+    section: input.sectionId,
+    content:
+      input.text || input.videos.length || input.mediaIds.length
+        ? buildContent(input.text, input.videos, input.mediaIds)
+        : undefined,
+    cover: input.mediaIds[0],
+    gallery: input.mediaIds.length ? input.mediaIds : undefined,
+    source: { vkPostId: input.vkPostId, sourceUrl: input.sourceUrl },
+  }
+}
