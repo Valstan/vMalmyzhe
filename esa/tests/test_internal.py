@@ -9,9 +9,19 @@ from __future__ import annotations
 
 import pytest
 
-from app.auth import verify_session_token
+from app.auth import session_cookie, verify_session_token
 
 INTERNAL_HEADERS = {"X-ESA-Internal-Token": "test-internal-token"}
+
+
+def _set_cookie_attrs(set_cookie: str) -> dict:
+    """Атрибуты из заголовка Set-Cookie — ровно как их видит браузер."""
+    head, _, rest = set_cookie.partition(";")
+    attrs = {"name": head.split("=", 1)[0].strip()}
+    for pair in rest.split(";"):
+        key, _, value = pair.strip().partition("=")
+        attrs[key.strip().lower()] = value.strip()
+    return attrs
 
 
 # ---------------------------------------------------------------------------
@@ -64,16 +74,31 @@ async def test_internal_login_returns_identity_and_session(client, make_user):
 
 
 async def test_internal_session_matches_the_cookie_service_sets(client, make_user):
-    """Описание из внутреннего API — то же, что кука, которую ставит сам сервис.
+    """Описание из внутреннего API — те же атрибуты, что у куки самого сервиса.
 
     Правило «как выглядит кука сессии ЕСА» живёт в одном месте
     (app/auth.py::session_cookie): портал получает описание и ставит куку по
     нему, а не решает атрибуты за сервис (промт КАРМАНА #526).
+
+    ⚠️ Значение токена сравнивать ПОБАЙТОВО нельзя: токен несёт ``iat``
+    (момент выдачи), а выдачи разведены по времени — токен первой секунды и
+    токен следующей различаются. Старое сравнение ``session["value"] ==
+    cookie_token`` проходило только если обе выдачи попали в одну секунду
+    (в CI шанс ~5% — оба вызова разведены на десятки миллисекунд) и
+    краснело на main (2026-12-02, прогон после мержа #185). Сверяем то, что
+    правило обещает: АТРИБУТЫ куки (от времени не зависят) и содержимое
+    токена (uid, роль, фрагмент хэша) — ``iat``/``exp`` у токенов разные по
+    определению.
     """
     await make_user()
-    await client.post("/api/auth/login", json={"login": "user1", "password": "secret-pass"})
+    login_resp = await client.post(
+        "/api/auth/login", json={"login": "user1", "password": "secret-pass"}
+    )
     cookie_token = client.cookies.get("setka_session")
     assert cookie_token
+    set_cookie = login_resp.headers.get("set-cookie")
+    assert set_cookie
+    attrs = _set_cookie_attrs(set_cookie)
 
     body = (
         await client.post(
@@ -84,10 +109,47 @@ async def test_internal_session_matches_the_cookie_service_sets(client, make_use
     ).json()
     session = body["session"]
 
-    # Тот же токен и те же атрибуты, что у куки самого сервиса.
-    assert session["value"] == cookie_token
-    assert session["http_only"] is True
-    assert session["same_site"] == "lax"
+    # Описание — ровно те атрибуты, с которыми сервис ставит СВОЮ куку.
+    assert session["name"] == attrs["name"]
+    assert session["path"] == attrs["path"]
+    assert session["max_age"] == int(attrs["max-age"])
+    assert session["http_only"] is ("httponly" in attrs)
+    assert session["same_site"].lower() == attrs.get("samesite", "").lower()
+    assert session["secure"] is ("secure" in attrs)
+
+    # Токен в описании — тот же, что отдан отдельным полем, и про того же
+    # человека, что и кука сервиса.
+    assert session["value"] == body["session_token"]
+    described = verify_session_token(session["value"])
+    from_cookie = verify_session_token(cookie_token)
+    assert described is not None
+    assert from_cookie is not None
+    assert {k: v for k, v in described.items() if k not in ("iat", "exp")} == {
+        k: v for k, v in from_cookie.items() if k not in ("iat", "exp")
+    }
+
+
+async def test_session_description_is_stable_across_issues(make_user):
+    """Описание куки одно и то же; различается только токен — у него свой ``iat``.
+
+    Тот же смысл, что у теста выше, но без HTTP: правило «описание одно» не
+    должно зависеть от того, на какой секунде выдан токен.
+    """
+    user = await make_user()
+
+    first = session_cookie(user)
+    second = session_cookie(user)
+
+    assert {k: v for k, v in first.items() if k != "value"} == {
+        k: v for k, v in second.items() if k != "value"
+    }
+    # Токены — свои у каждой выдачи (в них момент выдачи), но про одного и того
+    # же человека.
+    first_payload = verify_session_token(first["value"])
+    second_payload = verify_session_token(second["value"])
+    assert first_payload is not None and second_payload is not None
+    assert first_payload["uid"] == second_payload["uid"] == user.id
+    assert first_payload["role"] == second_payload["role"] == user.role
 
 
 async def test_internal_login_value_matches_cookie_token(client, make_user):
