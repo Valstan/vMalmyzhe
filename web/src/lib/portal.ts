@@ -2,6 +2,7 @@ import config from '@payload-config'
 import { getPayload, type Where } from 'payload'
 
 import { degraded, withRetry } from './withRetry'
+import { postsSearchWhere } from './likePattern'
 
 // Данные портала (M1): рубрики, активные баннеры, выборки постов.
 // Все функции мягко деградируют ([]/null) — сбой одной секции не роняет страницу
@@ -124,7 +125,10 @@ export async function findPosts({
       const payload = await getPayload({ config })
       const and: Where[] = [{ _status: { equals: 'published' } }]
       if (sectionId) and.push({ section: { equals: sectionId } })
-      if (q) and.push({ or: [{ title: { like: q } }, { category: { like: q } }] })
+      // Поисковый запрос — литерал, а не шаблон LIKE: символы `%` и `_` в
+      // запросе человека не должны превращаться в «любая последовательность»
+      // и «любой символ» (одно правило — lib/likePattern.ts).
+      if (q) and.push(postsSearchWhere(q))
       const res = await payload.find({
         collection: 'posts',
         where: { and },

@@ -92,4 +92,32 @@ describe('GET /api/banners/[id]/click', () => {
     expect(update).not.toHaveBeenCalled()
     expect(findByID).not.toHaveBeenCalled()
   })
+
+  it('два параллельных клика по одному баннеру не теряют обновление', async () => {
+    // Причина (промт КАРМАНА #492): счётчик читался и записывался двумя
+    // запросами — «прочитал N → записал N+1». Два параллельных клика читали
+    // одно и то же N и оба писали N+1: одно обновление терялось, и счётчик
+    // показывал меньше, чем было кликов. Теперь чтение и запись — в одной
+    // критической секции по баннеру (lib/serial.ts).
+    let clicks = 3
+    findByID.mockImplementation(async () => ({ id: 1, link: '/news', clicks }))
+    update.mockImplementation(async ({ data }: { data: { clicks: number } }) => {
+      clicks = data.clicks
+      return { id: 1 }
+    })
+
+    const [first, second] = await Promise.all([
+      GET(new Request('https://portal.example/api/banners/1/click'), {
+        params: Promise.resolve({ id: '1' }),
+      }),
+      GET(new Request('https://portal.example/api/banners/1/click'), {
+        params: Promise.resolve({ id: '1' }),
+      }),
+    ])
+
+    expect(first.status).toBe(302)
+    expect(second.status).toBe(302)
+    expect(update).toHaveBeenCalledTimes(2)
+    expect(clicks).toBe(5)
+  })
 })

@@ -50,7 +50,7 @@
 | Коллекции | `web/src/collections/` | `Users`, `Media`, `Pages`, `Posts`, `Sections`, `Banners` | Схема контента |
 | Глобалы | `web/src/globals/` | `HomeContent`, `SiteHeader`, `SiteFooter` | Тексты главной, шапка, подвал |
 | Правила доступа | `web/src/access/` | `roles` (одно правило ролей), `adminOnly`, `adminOrEditor`, `adminOrSelf`, `authenticatedOrPublished` | Кто что может: право даёт **роль**, а не факт входа |
-| Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,nextPath,oidc,session,errors}`, `ingest`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `text`, `pageNumber`, `canonicalNumber`, `searchParams`, `RichText`, `format`, `safeRevalidate`, `withRetry`, `secretsVault`, `site`, `portal`, `slugParam`, `bannerLink`, `securityHeaders.mjs` | Общий стек веба |
+| Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,nextPath,oidc,session,errors}`, `ingest`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `text`, `pageNumber`, `canonicalNumber`, `searchParams`, `likePattern`, `serial`, `RichText`, `format`, `safeRevalidate`, `withRetry`, `secretsVault`, `site`, `portal`, `slugParam`, `bannerLink`, `securityHeaders.mjs` | Общий стек веба |
 | Хуки | `web/src/hooks/` | `revalidateSiteContent`, `revalidatePost`, `revalidatePageDoc`, `revalidatePortal`, `populatePublishedAt` | ISR-ревалидация и даты |
 | API-маршруты | `web/src/app/api/` | вход (`start`, `callback`, `logout`, `me`, `password`, `vk-return`), `ingest/posts`, `banners/[id]/click` | Наш API (не Payload) |
 | Миграции | `web/src/migrations/` | Снапшоты схемы Payload (`*.ts` + `.sql`) | Схема БД на проде |
@@ -110,7 +110,10 @@
   сохраняются (новость не «свежеет» от каждой передоставки), а заменённые
   медиа освобождаются — и только те, на которые больше никто не ссылается
   (внешние ключи на media — `set null`/`cascade`, то есть без проверки ссылок
-  картинка исчезла бы с чужого места молча).
+  картинка исчезла бы с чужого места молча). **Список картинок поста — целое:**
+  он заменяется только полной доставкой; неполная доставка (протухшая ссылка
+  ВК-CDN, таймаут) оставляет прежние картинки и их файлы — иначе картинки
+  поста пропадали бы молча (`web/src/lib/ingest.ts::planMediaDelivery`).
 - **Правка в админке → сайт.** Хуки `revalidate*` сбрасывают ISR-кеш;
   `populatePublishedAt` проставляет дату публикации, если её не задал импортёр.
 - **Секреты.** Ключи комнаты КАРМАНА и прод-секреты живут **вне репозитория**
@@ -136,6 +139,9 @@
 | Базовый URL сайта | `web/src/lib/site.ts` (`SITE_URL`) — **одно правило** (robots.txt, sitemap.xml, метаданные, RSS) |
 | Ссылка баннера (куда ведёт клик) | `web/src/lib/bannerLink.ts` — путь от корня или полный http(s)-адрес; непригодная ссылка — 404 |
 | Правила приёма контента | `web/src/lib/ingest.ts` — **одно место**: пригодность ссылки, тип картинки (SVG не храним), даты (повторная доставка сохраняет прежние), дедуп по заголовку, освобождение заменённых медиа, потолок размера файла |
+| Список картинок поста | `web/src/lib/ingest.ts::planMediaDelivery` — **одно правило на проект** (список картинок — целое: заменяется только полной доставкой; неполная доставка оставляет прежние картинки и их файлы; «без картинок» снимает обложку и галерею) |
+| Поиск по новостям (LIKE) | `web/src/lib/likePattern.ts` — **одно правило на проект** (пользовательский текст — литерал: `%`, `_` и `\` экранируются; условие поиска — тоже здесь) |
+| Критическая секция по ключу | `web/src/lib/serial.ts` — **одно правило на проект** (задачи с одним ключом идут по очереди; портал — один процесс) |
 | Каталог сервисов | `web/src/app/(frontend)/services/page.tsx` |
 | Админка | `web/src/app/(payload)/admin/**` |
 | Схема контента | `web/src/payload.config.ts` → `collections/`, `globals/` |
@@ -150,6 +156,7 @@
 | Внутренний API ЕСА | `esa/app/routes/internal.py` |
 | Хосты (кириллица и punycode) | `esa/app/hostnames.py` — **одно правило на сервис** (`ascii_host`: кириллический хост и его punycode — одно и то же) |
 | Пароли и вход ЕСА | `esa/app/auth.py` — хэши scrypt и `verify_login_password`: **стоимость ответа не выдаёт, есть ли логин** |
+| Лимит запросов по IP | `esa/app/config.py` (`ESA_RATE_PER_MIN`/`ESA_RATE_PER_DAY`) → `esa/app/rate_limit.py` — **одно правило на сервис** (fixed-window в памяти процесса) |
 | Страницы ЕСА | `esa/app/routes/pages.py` + `esa/app/templates/` |
 | Безопасность/заголовки | `web/src/lib/securityHeaders.mjs` + `web/next.config.js` |
 | Редиректы легаси-URL | `web/src/middleware.ts` |

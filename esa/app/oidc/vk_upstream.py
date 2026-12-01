@@ -41,7 +41,7 @@ from sqlalchemy import select
 from ..accounts import find_user_by_email
 from ..auth import _secret  # секрет подписи — тот же, что у сессии
 from ..b64 import b64d, b64e
-from ..config import get_default_landing, get_issuer, get_vk_app_id, get_vk_redirect_uri
+from ..config import get_default_landing, get_vk_app_id, get_vk_redirect_uri
 from ..config import get_session_cookie_domain
 from ..hostnames import ascii_host
 from ..models import RadarUser
@@ -418,7 +418,6 @@ __all__ = [
     "exchange_vk_code",
     "fetch_vk_user",
     "find_or_create_user",
-    "get_issuer",
     "get_redirect_uri",
     "safe_next",
     "sign_oauth_state",

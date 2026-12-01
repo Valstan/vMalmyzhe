@@ -10,6 +10,7 @@ import {
   isHttpUrl,
   normalizeTitle,
   normalizeVideos,
+  planMediaDelivery,
   postMediaIds,
   resolvePostDate,
   secretMatches,
@@ -414,5 +415,47 @@ describe('потолок размера картинки — до чтения �
     await expect(
       fetchImage(imageUrl, { maxBytes: 1024, timeoutMs: 1000, fetchImpl }),
     ).rejects.toThrow(/HTTP 404/)
+  })
+})
+
+// Правило «список картинок поста» — одно место (промт КАРМАНА #492).
+//
+// Причина: «картинок не приехало» ≠ «у поста нет картинок». Неполная доставка
+// (протухшая ссылка ВК-CDN, таймаут, не тот тип файла) не должна ни снимать
+// прежние картинки поста, ни освобождать их файлы.
+describe('список картинок поста заменяется целиком или не заменяется вовсе', () => {
+  it('полная доставка — список заменяется, прежние файлы освобождаются', () => {
+    const plan = planMediaDelivery(2, [20, 21])
+    expect(plan.outcome).toBe('replace')
+    expect(plan.fields.cover).toBe(20)
+    expect(plan.fields.gallery).toEqual([20, 21])
+    expect(plan.releaseStale).toBe(true)
+  })
+
+  it('неполная доставка — прежние картинки остаются, файлы не трогаем', () => {
+    const plan = planMediaDelivery(3, [20])
+    expect(plan.outcome).toBe('keep')
+    // undefined — «поле не передано»: Payload берёт прежнее значение, то есть
+    // у поста остаются ТЕ ЖЕ картинки.
+    expect(plan.fields.cover).toBeUndefined()
+    expect(plan.fields.gallery).toBeUndefined()
+    expect(plan.releaseStale).toBe(false)
+  })
+
+  it('источник сказал «без картинок» — картинок у поста нет, ссылки снимаются', () => {
+    const plan = planMediaDelivery(0, [])
+    expect(plan.outcome).toBe('clear')
+    // null и [] — «снять обложку и галерею» (undefined означал бы «не передано»).
+    expect(plan.fields.cover).toBeNull()
+    expect(plan.fields.gallery).toEqual([])
+    expect(plan.releaseStale).toBe(true)
+  })
+
+  it('источник картинок не упомянул — прежние остаются, файлы не трогаем', () => {
+    const plan = planMediaDelivery(null, [])
+    expect(plan.outcome).toBe('keep')
+    expect(plan.fields.cover).toBeUndefined()
+    expect(plan.fields.gallery).toBeUndefined()
+    expect(plan.releaseStale).toBe(false)
   })
 })

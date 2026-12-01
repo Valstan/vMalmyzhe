@@ -19,7 +19,6 @@ from pydantic import BaseModel, Field
 
 from ..accounts import (
     AccountError,
-    LoginTaken,
     find_user_by_login,
     register_user,
 )
@@ -139,7 +138,6 @@ async def register(body: RegisterIn, response: Response):
 
 __all__ = [
     "LoginIn",
-    "LoginTaken",
     "RegisterIn",
     "cookie_domain",
     "delete_session_cookie",
