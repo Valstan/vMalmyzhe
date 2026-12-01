@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import calendar
 from datetime import timedelta
 
 import pytest
@@ -249,7 +250,13 @@ async def test_refresh_reuse_revokes_whole_family(session, make_user, make_oauth
 
 
 async def test_refresh_keeps_auth_time(session, make_user, make_oauth_client):
-    """auth_time едет по цепочке ротаций неизменным."""
+    """auth_time едет по цепочке ротаций неизменным.
+
+    Сверка — в POSIX-секундах UTC (``timegm``): время входа хранится наивным
+    UTC, а ``datetime.timestamp()`` трактует наивное значение как МЕСТНОЕ
+    время, из-за чего claim уезжал на часовой пояс сервера (промт КАРМАНА
+    #526).
+    """
     user = await make_user()
     client = await make_oauth_client(is_confidential=False)
     auth_time = utcnow() - timedelta(minutes=5)
@@ -265,7 +272,7 @@ async def test_refresh_keeps_auth_time(session, make_user, make_oauth_client):
         session, client=client, raw_refresh=bundle.refresh_token
     )
     claims = jwt.decode(rotated.id_token, service.get_public_jwks())
-    assert claims["auth_time"] == int(auth_time.timestamp())
+    assert claims["auth_time"] == calendar.timegm(auth_time.timetuple())
 
 
 # ---------------------------------------------------------------------------
@@ -303,7 +310,7 @@ async def test_id_token_has_auth_time_when_known(session, make_user, make_oauth_
         code_verifier="verifier-1",
     )
     claims = jwt.decode(bundle.id_token, service.get_public_jwks())
-    assert claims["auth_time"] == int(auth_time.timestamp())
+    assert claims["auth_time"] == calendar.timegm(auth_time.timetuple())
 
 
 # ---------------------------------------------------------------------------

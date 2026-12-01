@@ -50,12 +50,44 @@ async def test_internal_login_returns_identity_and_session(client, make_user):
     assert session["max_age"] == 30 * 24 * 3600
     assert session["value"] == body["session_token"]
 
+    # Атрибуты куки описывает СЕРВИС (одно правило на обе стороны — промт
+    # КАРМАНА #526): портал ставит куку ровно так, как описано.
+    assert session["http_only"] is True
+    assert session["same_site"] == "lax"
+
     # Значение session.value — РОВНО тот токен, который ЕСА кладёт в куку:
     # его можно разобрать тем же кодом, что и куку.
     payload = verify_session_token(session["value"])
     assert payload is not None
     assert payload["uid"] == user.id
     assert payload["role"] == user.role
+
+
+async def test_internal_session_matches_the_cookie_service_sets(client, make_user):
+    """Описание из внутреннего API — то же, что кука, которую ставит сам сервис.
+
+    Правило «как выглядит кука сессии ЕСА» живёт в одном месте
+    (app/auth.py::session_cookie): портал получает описание и ставит куку по
+    нему, а не решает атрибуты за сервис (промт КАРМАНА #526).
+    """
+    await make_user()
+    await client.post("/api/auth/login", json={"login": "user1", "password": "secret-pass"})
+    cookie_token = client.cookies.get("setka_session")
+    assert cookie_token
+
+    body = (
+        await client.post(
+            "/internal/auth/login",
+            json={"login": "user1", "password": "secret-pass"},
+            headers=INTERNAL_HEADERS,
+        )
+    ).json()
+    session = body["session"]
+
+    # Тот же токен и те же атрибуты, что у куки самого сервиса.
+    assert session["value"] == cookie_token
+    assert session["http_only"] is True
+    assert session["same_site"] == "lax"
 
 
 async def test_internal_login_value_matches_cookie_token(client, make_user):

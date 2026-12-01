@@ -14,7 +14,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from httpx import ASGITransport, AsyncClient
 
-from app.auth import hash_password, issue_session_token, password_fragment
+from app.auth import hash_password, issue_session_token_for
 from app.db import Base, configure, dispose, get_sessionmaker
 from app.main import create_app
 from app.models import OAuthClient, RadarUser
@@ -177,6 +177,6 @@ def session_token():
     """Собрать сессионный токен для пользователя (как ЕСА кладёт в куку)."""
 
     def _token(user: RadarUser) -> str:
-        return issue_session_token(user.id, user.role, password_fragment(user.password_hash or ""))
+        return issue_session_token_for(user)
 
     return _token

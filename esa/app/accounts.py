@@ -82,13 +82,6 @@ class EmailTaken(AccountError):
     code = "email_taken"
 
 
-class AccountInactive(AccountError):
-    """Аккаунт отключён."""
-
-    status_code = 403
-    code = "invalid_credentials"
-
-
 def normalize_login(login: str) -> str:
     """Нормализованный логин (trim + нижний регистр) — ключ уникальности."""
     return (login or "").strip().lower()

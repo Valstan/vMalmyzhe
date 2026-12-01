@@ -4,6 +4,7 @@ import {
   asText,
   buildContent,
   buildPostData,
+  contentMediaIds,
   fetchImage,
   findDuplicateByTitle,
   imageExtensionFor,
@@ -143,17 +144,21 @@ describe('медиа не перетекают между новостями', (
 })
 
 describe('картинки встраиваются в текст, а не копятся в конце (заказ владельца 05.08)', () => {
-  it('первое медиа — обложка, в текст не дублируется; остальные — upload-узлами', () => {
-    const content = buildContent('Раз.\nДва.', [], [11, 12, 13])
+  it('в текст встраиваются именно переданные медиа (обложка в текст не идёт)', () => {
+    // Третий аргумент buildContent — это картинки В ТЕКСТЕ (промт КАРМАНА
+    // #526). Раньше он был полным списком, и «первая — обложка» решалось
+    // ПОЗИЦИЕЙ, а не правилом; из-за этого правило «список картинок поста —
+    // целое» нельзя было распространить на текст.
+    const content = buildContent('Раз.\nДва.', [], [12, 13])
     const nodes = content.root.children
-    // абзац, upload(12), абзац, upload(13) — обложка 11 остаётся только cover
+    // абзац, upload(12), абзац, upload(13)
     expect(nodes.map((n) => n.type)).toEqual(['paragraph', 'upload', 'paragraph', 'upload'])
     const uploads = nodes.filter((n) => n.type === 'upload') as unknown as { value: number }[]
     expect(uploads.map((u) => u.value)).toEqual([12, 13])
   })
 
   it('картинки распределяются между абзацами равномерно', () => {
-    const content = buildContent('Один.\nДва.\nТри.', [], [11, 12, 13])
+    const content = buildContent('Один.\nДва.\nТри.', [], [12, 13])
     const nodes = content.root.children
     expect(nodes.map((n) => n.type)).toEqual([
       'paragraph',
@@ -165,11 +170,11 @@ describe('картинки встраиваются в текст, а не ко�
   })
 
   it('одно фото (только обложка) — upload-узлов в тексте нет', () => {
-    const content = buildContent('Текст.', [], [11])
+    const content = buildContent('Текст.', [], [])
     expect(content.root.children.map((n) => n.type)).toEqual(['paragraph'])
   })
 
-  it('медиа из чужого поста в текст не попадают: вставляются только свои', () => {
+  it('обложка в текст не дублируется: buildPostData сам решает, что в текст', () => {
     const data = buildPostData({ ...base, publish: true, mediaIds: [11, 12] })
     const content = data.content as {
       root: { children: { type?: string; value?: number }[] }
@@ -457,5 +462,131 @@ describe('список картинок поста заменяется цели
     expect(plan.fields.cover).toBeUndefined()
     expect(plan.fields.gallery).toBeUndefined()
     expect(plan.releaseStale).toBe(false)
+  })
+})
+
+// ТЕКСТ поста — часть того же списка картинок (промт КАРМАНА #526).
+//
+// Причина. Правило «список картинок поста — целое» (#492) жило в полях
+// «обложка» и «галерея». Но картинки в ТЕКСТЕ — тоже картинки поста:
+// upload-узлы lexical ссылаются на media. Маршрут пересобирал текст из НОВЫХ
+// (частично доставленных) файлов, а потом освобождал их как «не дошедшие до
+// поста» — FK обнулял upload-узел, и картинки в тексте МОЛЧА пропадали. То
+// же обещание #492 («прежние картинки остаются») для текста не выполнялось.
+describe('картинки в тексте поста — часть списка картинок поста', () => {
+  it('неполная доставка — в тексте остаются ПРЕЖНИЕ картинки', () => {
+    const plan = planMediaDelivery(3, [20], [11, 12])
+    expect(plan.outcome).toBe('keep')
+    expect(plan.inlineMediaIds).toEqual([11, 12])
+  })
+
+  it('полная доставка — в тексте новые картинки (без обложки)', () => {
+    const plan = planMediaDelivery(3, [20, 21, 22])
+    expect(plan.outcome).toBe('replace')
+    expect(plan.inlineMediaIds).toEqual([21, 22])
+  })
+
+  it('источник сказал «без картинок» — в тексте картинок нет', () => {
+    const plan = planMediaDelivery(0, [], [11, 12])
+    expect(plan.outcome).toBe('clear')
+    expect(plan.inlineMediaIds).toEqual([])
+  })
+
+  it('текст поста ссылается на прежние картинки, а не на удаляемые', () => {
+    // Сценарий промта: доставка неполная, новые файлы 20 освободятся, и если
+    // текст ссылался бы на 20 — картинка в тексте пропала бы молча.
+    const plan = planMediaDelivery(3, [20], [11, 12])
+    const data = buildPostData({
+      ...base,
+      publish: true,
+      mediaIds: [20],
+      inlineMediaIds: plan.inlineMediaIds,
+    })
+    const content = data.content as {
+      root: { children: { type?: string; value?: number }[] }
+    }
+    const uploads = content.root.children.filter((n) => n.type === 'upload')
+    expect(uploads.map((u) => u.value)).toEqual([11, 12])
+    // Файла 20 в тексте нет — его можно спокойно освободить.
+    expect(uploads.map((u) => u.value)).not.toContain(20)
+  })
+})
+
+// Идентификаторы медиа, на которые ссылается текст поста.
+describe('contentMediaIds — медиа из текста поста', () => {
+  const contentWithUploads = {
+    root: {
+      type: 'root',
+      children: [
+        { type: 'paragraph', children: [{ type: 'text', text: 'Текст' }] },
+        { type: 'upload', relationTo: 'media', value: 11 },
+        { type: 'upload', relationTo: 'media', value: 12 },
+      ],
+    },
+  }
+
+  it('собирает id upload-узлов', () => {
+    expect(contentMediaIds(contentWithUploads)).toEqual([11, 12])
+  })
+
+  it('понимает развёрнутое значение (объект медиа)', () => {
+    const content = {
+      root: {
+        type: 'root',
+        children: [{ type: 'upload', relationTo: 'media', value: { id: 11 } }],
+      },
+    }
+    expect(contentMediaIds(content)).toEqual([11])
+  })
+
+  it('понимает старую форму lexical (fields.value)', () => {
+    const content = {
+      root: {
+        type: 'root',
+        children: [{ type: 'upload', fields: { relationTo: 'media', value: 11 } }],
+      },
+    }
+    expect(contentMediaIds(content)).toEqual([11])
+  })
+
+  it('чужие связи (не media) и мусор игнорируются', () => {
+    const content = {
+      root: {
+        type: 'root',
+        children: [
+          { type: 'upload', relationTo: 'posts', value: 5 },
+          { type: 'paragraph', children: [] },
+        ],
+      },
+    }
+    expect(contentMediaIds(content)).toEqual([])
+    expect(contentMediaIds(undefined)).toEqual([])
+  })
+
+  it('повторяющиеся узлы не дают повторов в списке', () => {
+    const content = {
+      root: {
+        type: 'root',
+        children: [
+          { type: 'upload', relationTo: 'media', value: 11 },
+          { type: 'upload', relationTo: 'media', value: 11 },
+        ],
+      },
+    }
+    expect(contentMediaIds(content)).toEqual([11])
+  })
+})
+
+// Обложка входит и в галерею (так её пишет buildPostData) — значит, список
+// медиа поста не должен считать один файл дважды (промт КАРМАНА #526).
+describe('postMediaIds — один файл считается один раз', () => {
+  it('обложка, входящая в галерею, не дублируется', () => {
+    const ids = postMediaIds({ cover: { id: 11 }, gallery: [{ id: 11 }, { id: 12 }] })
+    expect(ids).toEqual([11, 12])
+  })
+
+  it('прежние минус новые не содержат дубликатов', () => {
+    const oldIds = postMediaIds({ cover: { id: 11 }, gallery: [{ id: 11 }, { id: 12 }] })
+    expect(selectStaleMediaIds(oldIds, [12])).toEqual([11])
   })
 })

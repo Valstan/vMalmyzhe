@@ -30,7 +30,12 @@ import time
 from typing import Any, Dict, Optional
 
 from .b64 import b64d, b64e
-from .config import get_session_cookie_name, get_web_secret
+from .config import (
+    get_session_cookie_domain,
+    get_session_cookie_name,
+    get_session_cookie_secure,
+    get_web_secret,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -108,6 +113,15 @@ def verify_password(password: str, stored: str) -> bool:
 # Фиктивный хэш для выравнивания стоимости ответа (создаётся один раз на
 # процесс). Это НЕ пароль и НЕ секрет — значение нужно только затем, чтобы
 # scrypt отработал столько же, сколько на настоящей проверке.
+#
+# ⚠️ Считается ОТ СЛУЧАЙНОГО значения, а не от строки-константы (промт
+# КАРМАНА #526). Прежде здесь была строка «timing-equalizer-not-a-secret» —
+# хэш от ИЗВЕСТНОЙ строки. Такой хэш — это готовый пароль: стоило
+# вызывающему коду отдать результат сравнения с фиктивным хэшем как «пароль
+# совпал», и вход проходил — в том числе в аккаунт, у которого пароля нет
+# (соц-аккаунт), а при несуществующем логине маршрут падал в 500. Случайное
+# значение такого свойства не имеет: его невозможно угадать и невозможно
+# случайно выдать за настоящий пароль.
 _TIMING_HASH: Optional[str] = None
 
 
@@ -115,7 +129,7 @@ def _timing_hash() -> str:
     """Хэш-заглушка той же стойкости, что и настоящий."""
     global _TIMING_HASH
     if _TIMING_HASH is None:
-        _TIMING_HASH = hash_password("timing-equalizer-not-a-secret")
+        _TIMING_HASH = hash_password(secrets.token_urlsafe(32))
     return _TIMING_HASH
 
 
@@ -133,10 +147,22 @@ def verify_login_password(password: str, user: Any) -> bool:
     Теперь проверка выполняется ВСЕГДА: для несуществующего аккаунта и для
     аккаунта без пароля считается фиктивный хэш — ответ стоит столько же, а
     результат всё равно False. Публичный ответ (401) не меняется.
+
+    ⚠️ Именно «результат всё равно False» (промт КАРМАНА #526). Прежде
+    возвращался результат СРАВНЕНИЯ с фиктивным хэшем — а это настоящая
+    проверка пароля, только по чужому хэшу. Пока фиктивный хэш считался от
+    строки-константы из исходников, её знание давало готовый пароль: вход
+    проходил в соц-аккаунт (у которого пароля нет вообще), а при
+    несуществующем логине маршрут падал в 500 вместо 401. Теперь сравнение с
+    фиктивным хэшем — это ТОЛЬКО выравнивание стоимости, его результат не
+    влияет на ответ ни при каких обстоятельствах.
     """
     stored = getattr(user, "password_hash", None) if user is not None else None
     if not stored:
-        return verify_password(password, _timing_hash())
+        # Равняем стоимость ответа (scrypt считается по-настоящему) — и ВСЕГДА
+        # отвечаем False: пароля нет, значит и совпадения быть не может.
+        verify_password(password, _timing_hash())
+        return False
     return verify_password(password, stored)
 
 
@@ -145,9 +171,63 @@ def password_fragment(password_hash: str) -> str:
     return hashlib.sha256(password_hash.encode()).hexdigest()[:12]
 
 
+def session_fragment(user: Any) -> str:
+    """Фрагмент хэша пароля АККАУНТА — по нему гасятся старые сессии.
+
+    Одно место на сервис: фрагмент считается одинаково при выдаче сессионного
+    токена (issue_session_token) и при его проверке (session.py,
+    routes/internal.py). Прежде выражение ``password_fragment(user.password_hash
+    or "")`` было написано в четырёх местах — правило могло разойтись, и тогда
+    смена пароля не гасила бы старые сессии (промт КАРМАНА #526).
+    """
+    return password_fragment(user.password_hash or "")
+
+
+def session_cookie(user: Any) -> Dict[str, Any]:
+    """Описание сессионной куки ЕСА — ОДНО место на сервис.
+
+    Что это за описание и кто его читает. Внутренний API ЕСА отдаёт порталу
+    описание куки (``routes/internal.py``), и портал ставит её ровно так, как
+    описал сервис. Значит, правило «как выглядит кука сессии ЕСА» живёт на
+    границе двух сервисов и обязано быть описано в одном месте.
+
+    Прежде атрибуты куки были написаны дважды: в самом ЕСА (здесь, при выдаче
+    своей куки) и в портале (``web/src/app/api/auth/password/route.ts`` —
+    ``httpOnly``/``sameSite`` там были зашиты). Правило могло разойтись: портал
+    поставил бы куку с одними атрибутами, а ЕСА ждал бы другие (промт КАРМАНА
+    #526).
+
+    Формат ОТВЕТА — публичный контракт границы портал↔ЕСА, поэтому добавленные
+    поля только дописываются, а не переименовываются.
+    """
+    return {
+        "name": session_cookie_name(),
+        "value": issue_session_token_for(user),
+        "domain": get_session_cookie_domain(),
+        "path": "/",
+        "secure": get_session_cookie_secure(),
+        "max_age": SESSION_TTL_SECONDS,
+        "http_only": True,
+        "same_site": "lax",
+    }
+
+
 def session_cookie_name() -> str:
     """Имя сессионной куки ЕСА (из конфига; по умолчанию — как в Сарафане)."""
     return get_session_cookie_name()
+
+
+def issue_session_token_for(user: Any) -> str:
+    """Сессионный токен АККАУНТА — одно место на сервис.
+
+    Правило «токен = uid + роль + фрагмент хэша пароля» было написано в трёх
+    местах (routes/auth.py, routes/internal.py, tests/conftest.py), и в двух
+    других — проверка того же фрагмента (session.py, routes/internal.py).
+    Пока это копии, правило могло разойтись: выдал токен с одним фрагментом —
+    проверил с другим, и смена пароля перестала гасить старые сессии
+    (промт КАРМАНА #526).
+    """
+    return issue_session_token(user.id, user.role, session_fragment(user))
 
 
 # ---------------------------------------------------------------------------

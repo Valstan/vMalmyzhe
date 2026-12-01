@@ -21,7 +21,7 @@ import logging
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
 
-from .auth import password_fragment, session_cookie_name, verify_session_token
+from .auth import session_cookie_name, session_fragment, verify_session_token
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +69,7 @@ class SessionMiddleware(BaseHTTPMiddleware):
                         # Смена пароля инвалидирует старые сессии: fragment в
                         # токене ≠ актуальному. password_hash nullable (соц-аккаунты
                         # без пароля) — fragment считаем от пустой строки.
-                        if payload.get("pf") == password_fragment(user.password_hash or ""):
+                        if payload.get("pf") == session_fragment(user):
                             request.state.user = user
                             iat = payload.get("iat")
                             request.state.session_iat = int(iat) if iat else None

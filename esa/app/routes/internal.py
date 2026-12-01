@@ -30,19 +30,13 @@ from pydantic import BaseModel, Field
 
 from ..accounts import AccountError, find_user_by_login, register_user
 from ..auth import (
-    SESSION_TTL_SECONDS,
-    issue_session_token,
-    password_fragment,
-    session_cookie_name,
+    session_cookie,
+    session_fragment,
     verify_login_password,
     verify_session_token,
 )
 from ..clock import utcnow
-from ..config import (
-    get_internal_token,
-    get_session_cookie_domain,
-    get_session_cookie_secure,
-)
+from ..config import get_internal_token
 from ..db import session_scope
 from ..services_catalog import get_services
 from ._errors import account_error_response
@@ -113,16 +107,13 @@ def require_internal_access(request: Request) -> None:
 
 
 def _session_payload(user) -> Dict[str, Any]:
-    """Описание сессионной cookie ЕСА — портал ставит её как есть."""
-    token = issue_session_token(user.id, user.role, password_fragment(user.password_hash or ""))
-    return {
-        "name": session_cookie_name(),
-        "value": token,
-        "domain": get_session_cookie_domain(),
-        "path": "/",
-        "secure": get_session_cookie_secure(),
-        "max_age": SESSION_TTL_SECONDS,
-    }
+    """Описание сессионной cookie ЕСА — портал ставит её как есть.
+
+    Описание — одно место (app/auth.py::session_cookie): теми же атрибутами
+    сервис ставит свою куку, и портал не должен решать их за него (промт
+    КАРМАНА #526).
+    """
+    return session_cookie(user)
 
 
 def _auth_response(user) -> Dict[str, Any]:
@@ -149,7 +140,10 @@ async def internal_login(request: Request, body: InternalLoginIn):
         user = await find_user_by_login(session, body.login)
         # Проверка пароля — всегда (стоимость ответа не выдаёт, есть ли логин).
         ok = verify_login_password(body.password, user)
-        if not ok or not user.is_active:
+        # ``user is None`` — несуществующий логин (проверка явная, см.
+        # routes/auth.py: раньше короткое замыкание не доходило до обращения к
+        # None, и «успешная» проверка по фиктивному хэшу давала 500).
+        if not ok or user is None or not user.is_active:
             raise HTTPException(status_code=401, detail="Неверный логин или пароль")
         user.last_login_at = utcnow()
         await session.commit()
@@ -207,7 +201,7 @@ async def internal_me(
         if user is None or not user.is_active:
             raise HTTPException(status_code=401, detail="Not authenticated")
         # Смена пароля гасит старые сессии (фрагмент хэша в токене).
-        if payload.get("pf") != password_fragment(user.password_hash or ""):
+        if payload.get("pf") != session_fragment(user):
             raise HTTPException(status_code=401, detail="Not authenticated")
         identity = user.identity_dict()
     return {"user": identity}
