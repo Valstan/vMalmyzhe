@@ -114,6 +114,25 @@ describe('вход и регистрация', () => {
     })
   })
 
+  it('машинный код причины из тела отказа важнее кода по статусу', async () => {
+    // Граница портал ↔ ЕСА: сервис отдаёт код ПРИЧИНЫ, а по одному статусу
+    // 409 («занято») человек не отличил бы «занят логин» от «занят адрес».
+    // Промт КАРМАНА #446: занятый адрес — отдельная причина (email_taken).
+    vi.stubEnv('ESA_INTERNAL_URL', 'http://127.0.0.1:8010')
+    vi.stubEnv('ESA_INTERNAL_TOKEN', 'shared')
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    fetchMock.mockResolvedValueOnce(
+      json({ detail: 'Электронная почта уже занята', code: 'email_taken' }, 409),
+    )
+    expect(await esaRegister({ login: 'ivan', password: 'password123' })).toEqual({
+      ok: false,
+      status: 409,
+      code: 'email_taken',
+    })
+  })
+
   it('сетевой сбой — это unavailable, а не падение', async () => {
     vi.stubEnv('ESA_INTERNAL_URL', 'http://127.0.0.1:8010')
     vi.stubEnv('ESA_INTERNAL_TOKEN', 'shared')

@@ -71,4 +71,25 @@ describe('GET /api/banners/[id]/click', () => {
 
     expect(res.status).toBe(404)
   })
+
+  it('неканоничный id — 404, и счётчик не накручивается', async () => {
+    // Причина (промт КАРМАНА #446): id читался как `Number(id)`, а `Number`
+    // принимает «1.0», «0x1», «1e0», « 1 » — то есть один и тот же баннер
+    // отдавался по бесконечному числу адресов, и КАЖДЫЙ из них инкрементировал
+    // счётчик кликов. Правило «число в адресе — каноничная запись целого» —
+    // одно на проект (lib/canonicalNumber.ts).
+    for (const id of ['1.0', '0x1', '1e0', ' 1 ', '+1', '01', '0', '-1', 'abc']) {
+      findByID.mockResolvedValue({ id: 1, link: '/news', clicks: 3 })
+
+      const res = await GET(new Request(`https://portal.example/api/banners/${id}/click`), {
+        params: Promise.resolve({ id }),
+      })
+
+      expect(res.status, id).toBe(404)
+      expect(res.headers.get('location'), id).toBeNull()
+    }
+
+    expect(update).not.toHaveBeenCalled()
+    expect(findByID).not.toHaveBeenCalled()
+  })
 })

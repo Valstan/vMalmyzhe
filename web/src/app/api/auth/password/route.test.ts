@@ -94,4 +94,55 @@ describe('POST /api/auth/password', () => {
     expect(res.status).toBe(303)
     expect(res.headers.get('location')).toBe('https://portal.example/news')
   })
+
+  it('при отказе адрес возврата сохраняется', async () => {
+    // Причина (промт КАРМАНА #446): отказ уводил на /login БЕЗ next — то есть
+    // человек, пришедший входами на конкретную страницу, после неверного
+    // пароля терял цель входа (его выбрасывало на главную).
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', 'https://portal.example')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ code: 'invalid_credentials' }), {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    )
+
+    const res = await POST(
+      post({ login: 'ivan', password: 'long-password', next: '/news/page/2' }),
+    )
+
+    expect(res.status).toBe(303)
+    const location = new URL(res.headers.get('location') ?? '')
+    expect(location.pathname).toBe('/login')
+    expect(location.searchParams.get('error')).toBe('invalid_credentials')
+    expect(location.searchParams.get('next')).toBe('/news/page/2')
+  })
+
+  it('при отказе next остаётся санированным (чужая цель не подставляется)', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', 'https://portal.example')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ code: 'invalid_credentials' }), {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    )
+
+    const res = await POST(
+      post({ login: 'ivan', password: 'long-password', next: '/\\evil.example' }),
+    )
+
+    expect(res.status).toBe(303)
+    const location = new URL(res.headers.get('location') ?? '')
+    expect(location.host).toBe('portal.example')
+    // Гард отбросил цель — значит, и в адрес возврата она не попала.
+    expect(location.searchParams.get('next')).toBeNull()
+  })
 })

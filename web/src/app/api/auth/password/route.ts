@@ -41,29 +41,34 @@ export const POST = async (req: NextRequest): Promise<Response> => {
   // лимит) отдавал 500 вместо редиректа на страницу входа.
   const serverUrl = process.env.NEXT_PUBLIC_SERVER_URL || req.nextUrl.origin
 
-  // Куда возвращать после входа: только относительный путь внутри портала.
-  // Гард — общий с остальными входами (`lib/auth/nextPath.ts`): он пропускает
-  // обратный слэш ('/\evil.example'), который браузер читает как '//' и уводит
-  // человека на чужой дом.
-  //
-  // Коды отказа едут в адрес как есть: текст пользователю даёт страница входа
-  // (единое место, где живут все формулировки), детали — в лог.
-  const fail = (mode: string, code: string): Response => {
-    const params = new URLSearchParams({ error: code })
-    if (mode === 'register') params.set('mode', 'register')
-    return NextResponse.redirect(new URL(`/login?${params.toString()}`, serverUrl), 303)
-  }
-
   const form = await req.formData()
   const mode = form.get('mode') === 'register' ? 'register' : 'login'
   const login = String(form.get('login') ?? '').trim()
   const password = String(form.get('password') ?? '')
   const email = String(form.get('email') ?? '').trim()
   const inviteCode = String(form.get('inviteCode') ?? '').trim()
+  // Куда возвращать после входа: только относительный путь внутри портала.
+  // Гард — общий с остальными входами (`lib/auth/nextPath.ts`): он пропускает
+  // обратный слэш ('/\evil.example'), который браузер читает как '//' и уводит
+  // человека на чужой дом.
   const next = sanitizeNextPath(String(form.get('next') ?? '')) ?? '/'
 
+  // Коды отказа едут в адрес как есть: текст пользователю даёт страница входа
+  // (единое место, где живут все формулировки), детали — в лог.
+  //
+  // ⚠️ Отказ СОХРАНЯЕТ `next` (промт КАРМАНА #446): раньше адрес возврата
+  // терялся, и человек, пришедший входами на конкретную страницу, после
+  // неверного пароля оказывался на главной — то есть цель входа у него
+  // исчезала. Гард тот же, что у успешного входа: путь уже проверен выше.
+  const fail = (code: string): Response => {
+    const params = new URLSearchParams({ error: code })
+    if (mode === 'register') params.set('mode', 'register')
+    if (next !== '/') params.set('next', next)
+    return NextResponse.redirect(new URL(`/login?${params.toString()}`, serverUrl), 303)
+  }
+
   if (!LOGIN_RE.test(login) || password.length < 8 || password.length > 256) {
-    return fail(mode, 'invalid_request')
+    return fail('invalid_request')
   }
 
   const result =
@@ -78,14 +83,14 @@ export const POST = async (req: NextRequest): Promise<Response> => {
 
   if (!result.ok) {
     console.error(`[auth/password] отказ (${mode}): ${result.code}`)
-    return fail(mode, result.code)
+    return fail(result.code)
   }
 
   const { user, session } = result.value
   const secret = process.env.PAYLOAD_SECRET
   if (!secret) {
     console.error('[auth/password] нет PAYLOAD_SECRET — сессию портала не записать')
-    return fail(mode, 'unavailable')
+    return fail('unavailable')
   }
 
   const nowS = Math.floor(Date.now() / 1000)

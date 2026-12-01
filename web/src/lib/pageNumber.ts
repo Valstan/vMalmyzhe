@@ -9,18 +9,19 @@
 // Правило: номер страницы — это каноничная запись целого числа («2», «17»).
 // Всё остальное — «такой страницы нет» (404), а не второй адрес того же
 // контента.
+//
+// Само правило «число в адресе» — одно на проект (`lib/canonicalNumber.ts`);
+// здесь только имя, говорящее, что речь о номере страницы (промт КАРМАНА #446:
+// копия того же правила жила ещё и в маршруте клика по баннеру, и пропускала
+// «1.0»/«0x1»/«1e0» — по одному баннеру отдавался один и тот же ответ по
+// бесконечному числу адресов, и каждый накручивал счётчик кликов).
 
-// Строка из URL-сегмента: только каноничная запись целого числа.
-const CANONICAL = /^[1-9]\d*$/
+import { parseCanonicalInt } from './canonicalNumber'
 
 /**
  * Номер страницы по сегменту URL.
  *
  * @returns номер страницы или undefined, если значение неканоничное
  */
-export const parsePageNumber = (raw: string | null | undefined): number | undefined => {
-  if (typeof raw !== 'string') return undefined
-  if (!CANONICAL.test(raw)) return undefined
-  const value = Number(raw)
-  return Number.isSafeInteger(value) ? value : undefined
-}
+export const parsePageNumber = (raw: string | null | undefined): number | undefined =>
+  parseCanonicalInt(raw)
