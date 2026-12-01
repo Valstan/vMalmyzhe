@@ -50,7 +50,7 @@
 | Коллекции | `web/src/collections/` | `Users`, `Media`, `Pages`, `Posts`, `Sections`, `Banners` | Схема контента |
 | Глобалы | `web/src/globals/` | `HomeContent`, `SiteHeader`, `SiteFooter` | Тексты главной, шапка, подвал |
 | Правила доступа | `web/src/access/` | `roles` (одно правило ролей), `adminOnly`, `adminOrEditor`, `adminOrSelf`, `authenticatedOrPublished` | Кто что может: право даёт **роль**, а не факт входа |
-| Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,nextPath,oidc,session,errors}`, `ingest`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `text`, `pageNumber`, `RichText`, `format`, `safeRevalidate`, `withRetry`, `secretsVault`, `site`, `portal`, `slugParam`, `bannerLink`, `securityHeaders.mjs` | Общий стек веба |
+| Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,nextPath,oidc,session,errors}`, `ingest`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `text`, `pageNumber`, `canonicalNumber`, `RichText`, `format`, `safeRevalidate`, `withRetry`, `secretsVault`, `site`, `portal`, `slugParam`, `bannerLink`, `securityHeaders.mjs` | Общий стек веба |
 | Хуки | `web/src/hooks/` | `revalidateSiteContent`, `revalidatePost`, `revalidatePageDoc`, `revalidatePortal`, `populatePublishedAt` | ISR-ревалидация и даты |
 | API-маршруты | `web/src/app/api/` | вход (`start`, `callback`, `logout`, `me`, `password`, `vk-return`), `ingest/posts`, `banners/[id]/click` | Наш API (не Payload) |
 | Миграции | `web/src/migrations/` | Снапшоты схемы Payload (`*.ts` + `.sql`) | Схема БД на проде |
@@ -99,7 +99,9 @@
   имя сессионной cookie (`ESA_SESSION_COOKIE`, запасное — `ESA_SESSION_COOKIE_NAME`)
   и коды отказа (машинный `code` причины в теле ответа) задаются **одним**
   правилом на обе стороны — иначе переименование или потеря причины ломали бы
-  вход тихо.
+  вход тихо. Список кодов: `login_taken`, `email_taken`, `invite_required`,
+  `invalid_invite`, `invalid_credentials` — каждый со своим текстом на портале
+  (`web/src/lib/auth/errors.ts`).
 - **Контент → сайт.** ВК (через шлюз Сарафана) → `scripts/vk-fetch.mjs` →
   ручной отбор редактором → `scripts/vk-import.mjs` → `POST /api/ingest/posts`.
   Ключ доставки доказывает «я шлюз», отдельный ключ публикации даёт право
@@ -126,7 +128,8 @@
 | Вход на портале | `web/src/app/(frontend)/login/page.tsx` + `web/src/app/api/auth/*` |
 | Гард возврата (open-redirect) | `web/src/lib/auth/nextPath.ts` — **одно правило на все входы** (OIDC, пароль, ВК) |
 | Декодирование slug-параметра | `web/src/lib/slugParam.ts` — **одно правило на все страницы** (Next не декодирует путь; битая экранировка — 404, а не 500) |
-| Номер страницы пагинации | `web/src/lib/pageNumber.ts` — **одно правило на обе ленты** (только каноничная запись целого числа; «02»/«2.0»/«0x10» — 404, а не второй адрес того же контента) |
+| Номер страницы пагинации | `web/src/lib/pageNumber.ts` — **одно правило на обе ленты** (только каноничная запись целого числа; «02»/«2.0»/«0x10» — 404, а не второй адрес того же контента). Само правило «число в адресе» — `web/src/lib/canonicalNumber.ts` (**одно на проект**: тот же закон и для id баннера) |
+| Id баннера (клик и счётчик) | `web/src/lib/canonicalNumber.ts` + `web/src/app/api/banners/[id]/click/route.ts` — id только в каноничной записи («1.0»/«0x1»/«1e0» — 404, и **счётчик кликов не накручивается**) |
 | Срез текста (выжимки, заголовки, поиск) | `web/src/lib/text.ts` — **одно правило на проект** (по code point'ам, а не по UTF-16: эмодзи не режется пополам) |
 | Правила доступа и ролей | `web/src/access/roles.ts` — **одно правило** (персонал = админ или редактор; админ = только админ), хелперы `adminOnly`/`adminOrEditor`/`adminOrSelf`/`authenticatedOrPublished` — его потребители |
 | Базовый URL сайта | `web/src/lib/site.ts` (`SITE_URL`) — **одно правило** (robots.txt, sitemap.xml, метаданные, RSS) |
@@ -139,6 +142,7 @@
 | OIDC-логика портала | `web/src/lib/auth/{esa,esaInternal,oidc,session}.ts` |
 | Схемы ОIDC ЕСА | `esa/app/oidc/service.py`, `esa/app/routes/oidc.py` — коды, токены, PKCE, ротация refresh (**атомарный «забор»**: `claim_auth_code` / `claim_refresh_token` — условный UPDATE, а не «прочитал-записал») |
 | Коды отказа ЕСА | `esa/app/accounts.py` (машинный код причины у каждой ошибки) + `esa/app/routes/_errors.py` (единый ответ на оба пути регистрации) |
+| Адрес аккаунта (уникальность) | `esa/app/accounts.py::find_user_by_email` — **одно правило на сервис** (уникален по `lower(email)`, как индекс `uq_radar_users_email_lower` в БД); зовут все три пути записи: регистрация, дозаполнение при ВК-входе, создание аккаунта при ВК-входе |
 | Внутренний API ЕСА | `esa/app/routes/internal.py` |
 | Хосты (кириллица и punycode) | `esa/app/hostnames.py` — **одно правило на сервис** (`ascii_host`: кириллический хост и его punycode — одно и то же) |
 | Пароли и вход ЕСА | `esa/app/auth.py` — хэши scrypt и `verify_login_password`: **стоимость ответа не выдаёт, есть ли логин** |
