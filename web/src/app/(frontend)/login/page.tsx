@@ -3,6 +3,7 @@ import type { Metadata } from 'next'
 import { authErrorText } from '../../../lib/auth/errors'
 import { esaPublicUrl } from '../../../lib/auth/esaInternal'
 import { sanitizeNextPath } from '../../../lib/auth/nextPath'
+import { firstParam, type SearchParams } from '../../../lib/searchParams'
 import { SITE_URL } from '../../../lib/site'
 
 // Вход в экосистему вМалмыже.рф — страница портала.
@@ -23,15 +24,19 @@ export const metadata: Metadata = {
   alternates: { canonical: '/login' },
 }
 
-type Args = { searchParams: Promise<{ mode?: string; error?: string; next?: string }> }
+type Args = { searchParams: Promise<SearchParams> }
 
 export default async function LoginPage({ searchParams }: Args) {
   const sp = await searchParams
-  const register = sp.mode === 'register'
-  const error = authErrorText(sp.error ?? null)
+  // Параметры могут прийти МАССИВОМ (повторяющийся ключ в адресе) — читаем
+  // первый: правило одно на проект (lib/searchParams.ts, промт КАРМАНА #467).
+  // Раньше массив ломал код отказа («система недоступна» вместо «логин
+  // занят») и режим регистрации.
+  const register = firstParam(sp.mode) === 'register'
+  const error = authErrorText(firstParam(sp.error))
   // Гард возврата — тот же, что и в маршрутах входа (`lib/auth/nextPath.ts`):
   // правило одно на страницу, парольный вход и возврат из ВК.
-  const next = sanitizeNextPath(sp.next) ?? '/'
+  const next = sanitizeNextPath(firstParam(sp.next)) ?? '/'
   const esaUrl = esaPublicUrl()
   const vkHref = esaUrl
     ? `${esaUrl}/auth/vk/login?next=${encodeURIComponent(`${SITE_URL}/api/auth/vk-return?next=${encodeURIComponent(next)}`)}`

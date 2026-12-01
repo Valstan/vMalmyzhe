@@ -50,7 +50,7 @@
 | Коллекции | `web/src/collections/` | `Users`, `Media`, `Pages`, `Posts`, `Sections`, `Banners` | Схема контента |
 | Глобалы | `web/src/globals/` | `HomeContent`, `SiteHeader`, `SiteFooter` | Тексты главной, шапка, подвал |
 | Правила доступа | `web/src/access/` | `roles` (одно правило ролей), `adminOnly`, `adminOrEditor`, `adminOrSelf`, `authenticatedOrPublished` | Кто что может: право даёт **роль**, а не факт входа |
-| Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,nextPath,oidc,session,errors}`, `ingest`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `text`, `pageNumber`, `canonicalNumber`, `RichText`, `format`, `safeRevalidate`, `withRetry`, `secretsVault`, `site`, `portal`, `slugParam`, `bannerLink`, `securityHeaders.mjs` | Общий стек веба |
+| Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,nextPath,oidc,session,errors}`, `ingest`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `text`, `pageNumber`, `canonicalNumber`, `searchParams`, `RichText`, `format`, `safeRevalidate`, `withRetry`, `secretsVault`, `site`, `portal`, `slugParam`, `bannerLink`, `securityHeaders.mjs` | Общий стек веба |
 | Хуки | `web/src/hooks/` | `revalidateSiteContent`, `revalidatePost`, `revalidatePageDoc`, `revalidatePortal`, `populatePublishedAt` | ISR-ревалидация и даты |
 | API-маршруты | `web/src/app/api/` | вход (`start`, `callback`, `logout`, `me`, `password`, `vk-return`), `ingest/posts`, `banners/[id]/click` | Наш API (не Payload) |
 | Миграции | `web/src/migrations/` | Снапшоты схемы Payload (`*.ts` + `.sql`) | Схема БД на проде |
@@ -131,6 +131,7 @@
 | Номер страницы пагинации | `web/src/lib/pageNumber.ts` — **одно правило на обе ленты** (только каноничная запись целого числа; «02»/«2.0»/«0x10» — 404, а не второй адрес того же контента). Само правило «число в адресе» — `web/src/lib/canonicalNumber.ts` (**одно на проект**: тот же закон и для id баннера) |
 | Id баннера (клик и счётчик) | `web/src/lib/canonicalNumber.ts` + `web/src/app/api/banners/[id]/click/route.ts` — id только в каноничной записи («1.0»/«0x1»/«1e0» — 404, и **счётчик кликов не накручивается**) |
 | Срез текста (выжимки, заголовки, поиск) | `web/src/lib/text.ts` — **одно правило на проект** (по code point'ам, а не по UTF-16: эмодзи не режется пополам) |
+| Параметр запроса страницы | `web/src/lib/searchParams.ts` — **одно правило на все страницы** (повторяющийся ключ приходит из Next.js **массивом**: `?q=а&q=б` → `q` — массив; читаем **первый**, а не роняем страницу) |
 | Правила доступа и ролей | `web/src/access/roles.ts` — **одно правило** (персонал = админ или редактор; админ = только админ), хелперы `adminOnly`/`adminOrEditor`/`adminOrSelf`/`authenticatedOrPublished` — его потребители |
 | Базовый URL сайта | `web/src/lib/site.ts` (`SITE_URL`) — **одно правило** (robots.txt, sitemap.xml, метаданные, RSS) |
 | Ссылка баннера (куда ведёт клик) | `web/src/lib/bannerLink.ts` — путь от корня или полный http(s)-адрес; непригодная ссылка — 404 |
@@ -143,6 +144,9 @@
 | Схемы ОIDC ЕСА | `esa/app/oidc/service.py`, `esa/app/routes/oidc.py` — коды, токены, PKCE, ротация refresh (**атомарный «забор»**: `claim_auth_code` / `claim_refresh_token` — условный UPDATE, а не «прочитал-записал») |
 | Коды отказа ЕСА | `esa/app/accounts.py` (машинный код причины у каждой ошибки) + `esa/app/routes/_errors.py` (единый ответ на оба пути регистрации) |
 | Адрес аккаунта (уникальность) | `esa/app/accounts.py::find_user_by_email` — **одно правило на сервис** (уникален по `lower(email)`, как индекс `uq_radar_users_email_lower` в БД); зовут все три пути записи: регистрация, дозаполнение при ВК-входе, создание аккаунта при ВК-входе |
+| Логин аккаунта (уникальность) | `esa/app/accounts.py::find_user_by_login` — **одно правило на сервис** (уникален по `lower(login)`, как индекс `uq_radar_users_login_lower` в БД); зовут все, кто ищет аккаунт по логину: вход, регистрация |
+| Адрес возврата извне (ЕСА) | `esa/app/oidc/vk_upstream.py::safe_next` (публичная страница входа и вход ВК) + `esa/app/oidc/service.py::_origin` (выход) — **одно правило на сервис**: адрес извне разбирается **внутри `try`** (битый адрес → штатный отказ, а не 500) |
+| base64url без padding | `esa/app/b64.py` — **одно правило на сервис** (формат хэша пароля, токена сессии и state-blob ВК-входа) |
 | Внутренний API ЕСА | `esa/app/routes/internal.py` |
 | Хосты (кириллица и punycode) | `esa/app/hostnames.py` — **одно правило на сервис** (`ascii_host`: кириллический хост и его punycode — одно и то же) |
 | Пароли и вход ЕСА | `esa/app/auth.py` — хэши scrypt и `verify_login_password`: **стоимость ответа не выдаёт, есть ли логин** |

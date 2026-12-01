@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 
 import { findPosts } from '../../../lib/portal'
+import { firstParam, type SearchParams } from '../../../lib/searchParams'
 import { sliceByCodePoints } from '../../../lib/text'
 import { PostList } from '../components/PostList'
 
@@ -13,10 +14,13 @@ export const metadata: Metadata = {
   robots: { index: false },
 }
 
-type Args = { searchParams: Promise<{ q?: string }> }
+type Args = { searchParams: Promise<SearchParams> }
 
 export default async function SearchPage({ searchParams }: Args) {
-  const { q } = await searchParams
+  const sp = await searchParams
+  // Параметр может прийти МАССИВОМ (повторяющийся ключ в адресе) — читаем
+  // первый: правило одно на проект (lib/searchParams.ts, промт КАРМАНА #467).
+  const q = firstParam(sp.q)
   // Потолок длины запроса — по code point'ам (одно правило среза, lib/text.ts):
   // String.slice резал бы эмодзи пополам, и в базу ушёл бы битый символ.
   const query = sliceByCodePoints((q ?? '').trim(), 100)
