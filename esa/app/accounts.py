@@ -14,6 +14,11 @@
 Логины владельца зарезервированы: завести аккаунт с таким логином нельзя
 (владелец опознаётся по логину, а уникальность логина в БД регистрозависима —
 иначе «VALSTAN» завёлся бы рядом с «valstan»).
+
+Адрес — тоже ключ уникальности (``uq_radar_users_email_lower`` в БД). Проверка
+занятости живёт здесь, в ``find_user_by_email``, и зовется всеми, кто пишет
+адрес в ``radar_users`` (регистрация, дозаполнение при ВК-входе, создание
+аккаунта при ВК-входе) — см. промт КАРМАНА #446.
 """
 
 from __future__ import annotations
@@ -22,7 +27,7 @@ import hmac
 import logging
 from typing import Optional
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
 from .config import get_invite_code, get_owner_logins
 from .models import RadarUser
@@ -61,6 +66,18 @@ class LoginTaken(AccountError):
     code = "login_taken"
 
 
+class EmailTaken(AccountError):
+    """Электронная почта уже занята другим аккаунтом.
+
+    Отдельная причина, а не «login_taken»: человек видит текст отказа, и
+    «занят логин» про адрес — враньё. Код причины уходит на портал
+    (``email_taken``) — портал показывает свой текст (lib/auth/errors.ts).
+    """
+
+    status_code = 409
+    code = "email_taken"
+
+
 class AccountInactive(AccountError):
     """Аккаунт отключён."""
 
@@ -71,6 +88,15 @@ class AccountInactive(AccountError):
 def normalize_login(login: str) -> str:
     """Нормализованный логин (trim + нижний регистр) — ключ уникальности."""
     return (login or "").strip().lower()
+
+
+def normalize_email(email: Optional[str]) -> str:
+    """Ключ сравнения адресов (trim + нижний регистр) — как уникальный индекс БД.
+
+    Хранится адрес в исходном виде (с пробелами снятыми): правило уникальности
+    — по lower(email), и менять написание письма при записи не надо.
+    """
+    return (email or "").strip().lower()
 
 
 def is_reserved_login(login: str) -> bool:
@@ -104,6 +130,38 @@ async def find_user_by_login(session, login: str) -> Optional[RadarUser]:
     ).scalar_one_or_none()
 
 
+async def find_user_by_email(
+    session,
+    email: Optional[str],
+    *,
+    exclude_id: Optional[int] = None,
+) -> Optional[RadarUser]:
+    """Аккаунт по адресу (None — адрес свободен).
+
+    ОДНО место для правила «адрес уникален по lower(email)» — ровно так же, как
+    уникален индекс ``uq_radar_users_email_lower`` в БД (``app/models.py``).
+    Сравнение регистронезависимое, ведущие пробелы снимаются: иначе «Ivan@…»
+    и «ivan@…» считались бы разными адресами, а база — одним.
+
+    Причина (промт КАРМАНА #446). Правило было написано в трёх местах и
+    применено в одном: дозаполнение адреса при ВК-входе проверяло занятость
+    перед записью, а регистрация и создание аккаунта при ВК-входе — нет.
+    Оба пропущенных пути упирались в уникальный индекс БД, то есть отдавали
+    **500** вместо внятного отказа. Проверка живёт здесь, и её зовут все,
+    кто пишет адрес в ``radar_users``.
+
+    ``exclude_id`` — свой же ряд (дозаполнение адреса у того же аккаунта:
+    его собственный адрес не «занят»).
+    """
+    normalized = normalize_email(email)
+    if not normalized:
+        return None
+    query = select(RadarUser).where(func.lower(RadarUser.email) == normalized)
+    if exclude_id is not None:
+        query = query.where(RadarUser.id != exclude_id)
+    return (await session.execute(query.limit(1))).scalars().first()
+
+
 async def register_user(
     session,
     *,
@@ -116,7 +174,8 @@ async def register_user(
     """Создать аккаунт ЕСА.
 
     Порядок проверок — тот же, что в Сарафане: сначала инвайт, потом занятость
-    логина, потом запись. Логины владельца считаются занятыми всегда.
+    логина, потом занятость адреса, потом запись. Логины владельца считаются
+    занятыми всегда.
     """
     from .auth import hash_password
 
@@ -132,12 +191,20 @@ async def register_user(
     if await find_user_by_login(session, normalized) is not None:
         raise LoginTaken("Логин занят")
 
+    # Адрес — тоже ключ уникальности (uq_radar_users_email_lower). Без проверки
+    # запись падала бы на индексе БД — то есть 500 на регистрации вместо
+    # внятного отказа (промт КАРМАНА #446). Правило — одно, см.
+    # find_user_by_email.
+    trimmed_email = (email or "").strip() or None
+    if trimmed_email and await find_user_by_email(session, trimmed_email) is not None:
+        raise EmailTaken("Электронная почта уже занята")
+
     user = RadarUser(
         login=normalized,
         password_hash=hash_password(password),
         role="radar",
         is_active=True,
-        email=(email or None),
+        email=trimmed_email,
         email_verified=False,  # адрес из формы не подтверждён — портал его не покажет
         display_name=display_name or None,
     )

@@ -86,3 +86,32 @@ def test_stale_minute_counters_are_pruned():
     # Суточные окна ещё живы — их счётчики остаются на месте.
     day_keys = [key for key in limiter._counters if key.startswith("d:")]
     assert len(day_keys) == 2101
+
+
+def test_stale_counters_are_pruned_on_denied_requests():
+    """Подчистка идёт и по пути ОТКАЗА — иначе память растёт под атакой.
+
+    Причина (промт КАРМАНА #446): подчистка стояла в конце ``check`` — то есть
+    только на разрешённом запросе. Когда лимит исчерпан (а исчерпывается он
+    именно под атакой), ни один запрос до подчистки не доходил: память
+    процесса росла по каждому новому IP вечно.
+    """
+    limiter = FixedWindowLimiter(per_minute=1, per_day=1)
+    now = 1_000_000.0
+
+    # Первый запрос проходит, второй — отказ (исчерпан и минутной, и суточный).
+    assert limiter.check("authorize", "10.0.0.1", now=now)[0] is True
+    assert limiter.check("authorize", "10.0.0.1", now=now)[0] is False
+
+    # Наполняем память записями и смотрим, что подчистка дойдёт до отказа.
+    for i in range(2100):
+        limiter.check("authorize", f"10.0.1.{i}", now=now)
+
+    minute_keys = [key for key in limiter._counters if key.startswith("m:")]
+    assert len(minute_keys) == 2101
+
+    # Через две минуты минутные окна истекли. Отказ по лимиту — тоже повод
+    # подчистить: раньше подчистка на этом пути не выполнялась вовсе.
+    assert limiter.check("authorize", "10.0.0.1", now=now + 121)[0] is False
+    minute_keys = [key for key in limiter._counters if key.startswith("m:")]
+    assert len(minute_keys) < 2101

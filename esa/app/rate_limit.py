@@ -52,13 +52,19 @@ class FixedWindowLimiter:
         """
         now = time.time() if now is None else now
         with self._lock:
+            # Подчистка — ДО ранних выходов (промт КАРМАНА #446). Раньше она
+            # стояла в самом конце, то есть только на разрешённом запросе: когда
+            # лимит исчерпан (а исчерпывается он именно под атакой), ни один
+            # запрос не доходил до подчистки — и память процесса росла по каждому
+            # новому IP вечно. На решения лимита подчистка не влияет: протухший
+            # счётчик и так сбрасывается при следующем обращении (см. _consume).
+            self._prune(now)
             minute_ok, retry = self._consume(f"m:{bucket}:{ip}", MINUTE, self.per_minute, now)
             if not minute_ok:
                 return False, retry
             day_ok, retry = self._consume(f"d:{bucket}:{ip}", DAY, self.per_day, now)
             if not day_ok:
                 return False, retry
-            self._prune(now)
             return True, 0
 
     def _prune(self, now: float) -> None:

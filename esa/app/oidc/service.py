@@ -624,17 +624,27 @@ async def userinfo(session, bearer_token: str) -> Dict[str, Any]:
 
 
 def _origin(url: str) -> str:
-    """``scheme://host[:port]`` в нижнем регистре; битый URL → пусто."""
+    """``scheme://host[:port]`` в нижнем регистре; битый URL → пусто.
+
+    ⚠️ Порт читаем ВНУТРИ try (промт КАРМАНА #446): ``urlsplit(...).port``
+    бросает ``ValueError`` на порте вне диапазона или не-цифровом («:99999»,
+    «:abc»), а адрес ``post_logout_redirect_uri`` приходит извне. Необработанное
+    исключение уводило публичный ``/oidc/logout`` в 500 вместо штатного
+    «адрес вне зоны клиента → страница входа».
+    """
     from urllib.parse import urlsplit
 
     try:
         parts = urlsplit((url or "").strip())
+        scheme = parts.scheme
+        host = parts.hostname
+        port = parts.port
     except ValueError:
         return ""
-    if parts.scheme not in ("https", "http") or not parts.hostname:
+    if scheme not in ("https", "http") or not host:
         return ""
-    host = parts.hostname.lower()
-    return f"{parts.scheme}://{host}:{parts.port}" if parts.port else f"{parts.scheme}://{host}"
+    host = host.lower()
+    return f"{scheme}://{host}:{port}" if port else f"{scheme}://{host}"
 
 
 def post_logout_redirect_allowed(client: Optional[OAuthClient], uri: str) -> bool:

@@ -30,8 +30,12 @@ from .config import get_session_cookie_name, get_web_secret
 
 logger = logging.getLogger(__name__)
 
-SESSION_COOKIE = "setka_session"  # имя по умолчанию; фактическое — из конфига
 SESSION_TTL_SECONDS = 30 * 24 * 3600  # 30 дней
+
+# ⚠️ Константа ``SESSION_COOKIE`` была тут же вторым экземпляром правила «как
+# зовут сессионную куку» — и мёртвым: имя куки живёт в ``app/config.py``
+# (``DEFAULT_SESSION_COOKIE`` + ``get_session_cookie_name()``), а этот
+# литерал никто не читал (промт КАРМАНА #446). Убран: правило — одно место.
 
 # scrypt-параметры по умолчанию (новые хэши): n=2^14, r=8, p=1 ≈ 16 MB памяти
 # на проверку — заметная цена брутфорсу, незаметная единственному оператору.
