@@ -156,6 +156,36 @@ describe('POST /api/ingest/posts', () => {
     expect(remove).toHaveBeenCalledWith({ collection: 'media', id: 11 })
   })
 
+  it('проверка ссылок смотрит и в черновики: файл из несохранённой правки не удаляется', async () => {
+    // У постов и страниц есть черновики. Если смотреть только опубликованные
+    // версии, картинка из несохранённой правки выглядит свободной — и файл
+    // удалился бы под рукой редактора (FK — set null, то есть молча).
+    byVkPostId = [
+      {
+        id: 5,
+        _status: 'draft',
+        date: '2026-11-20T08:00:00.000Z',
+        section: { id: 2 },
+        cover: { id: 11 },
+        gallery: [],
+        source: { vkPostId: '-1_2' },
+      },
+    ]
+
+    await deliver({ ...validPost, images: ['https://cdn.test/a.jpg'] })
+
+    const pageQueries = find.mock.calls
+      .map(([args]) => args as { collection?: string; draft?: boolean })
+      .filter((args) => args.collection === 'pages')
+    expect(pageQueries.length).toBeGreaterThan(0)
+    for (const query of pageQueries) expect(query.draft).toBe(true)
+
+    const postQueries = find.mock.calls
+      .map(([args]) => args as { collection?: string; draft?: boolean })
+      .filter((args) => args.collection === 'posts' && args.draft !== undefined)
+    for (const query of postQueries) expect(query.draft).toBe(true)
+  })
+
   it('дубль по заголовку в другом регистре — пропускается', async () => {
     recent = [
       { id: 9, title: 'Открытие «умной» площадки', source: { vkPostId: '-9_9' } },

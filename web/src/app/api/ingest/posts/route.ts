@@ -123,6 +123,9 @@ const findReferencedMediaIds = async (
   const pages = await payload.find({
     collection: 'pages',
     where: { or: ids.map((id) => ({ heroImage: { equals: id } })) },
+    // У страниц есть черновики: картинка может быть поставлена в несохранённой
+    // правке. Без draft её не видно — и файл удалился бы под руку редактора.
+    draft: true,
     limit: 100,
     pagination: false,
   })
