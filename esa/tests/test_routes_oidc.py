@@ -222,6 +222,59 @@ async def test_authorize_unsupported_response_type_redirects_with_error(
     assert _q(resp.headers["location"])["error"] == "unsupported_response_type"
 
 
+async def test_authorize_with_oversized_code_challenge_is_invalid_request(
+    client, make_user, make_oauth_client
+):
+    """Слишком длинный code_challenge — отказ клиенту, а не 500.
+
+    Причина (промт КАРМАНА #789). Значения, которые кладутся в строку
+    authorization code, приходят из запроса клиента, а колонки в БД ограничены
+    (``varchar(128)``/``varchar(255)``). Без проверки на границе длинное
+    значение роняло публичный ``/oidc/authorize`` в 500 — вместо отказа по
+    существу.
+    """
+    await make_user()
+    await make_oauth_client(client_id="client-a", redirect_uris=[REDIRECT])
+    await client.post("/api/auth/login", json={"login": "user1", "password": "secret-pass"})
+    resp = await client.get(
+        "/oidc/authorize",
+        params={
+            "response_type": "code",
+            "client_id": "client-a",
+            "redirect_uri": REDIRECT,
+            "scope": "openid",
+            "code_challenge": "x" * 500,
+            "code_challenge_method": "S256",
+        },
+    )
+    assert resp.status_code == 302
+    assert _q(resp.headers["location"])["error"] == "invalid_request"
+
+
+async def test_authorize_with_oversized_nonce_is_invalid_request(
+    client, make_user, make_oauth_client
+):
+    """Слишком длинный nonce — отказ клиенту, а не 500 (промт КАРМАНА #789)."""
+    await make_user()
+    await make_oauth_client(client_id="client-a", redirect_uris=[REDIRECT])
+    await client.post("/api/auth/login", json={"login": "user1", "password": "secret-pass"})
+    resp = await client.get(
+        "/oidc/authorize",
+        params={
+            "response_type": "code",
+            "client_id": "client-a",
+            "redirect_uri": REDIRECT,
+            "scope": "openid",
+            # PKCE — валидный: иначе отказ пришёл бы из-за него, а не из-за nonce.
+            "code_challenge": create_s256_code_challenge("verifier-1"),
+            "code_challenge_method": "S256",
+            "nonce": "n" * 500,
+        },
+    )
+    assert resp.status_code == 302
+    assert _q(resp.headers["location"])["error"] == "invalid_request"
+
+
 # ---------------------------------------------------------------------------
 # Token
 # ---------------------------------------------------------------------------

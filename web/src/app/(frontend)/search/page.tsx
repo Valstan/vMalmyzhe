@@ -24,7 +24,9 @@ export default async function SearchPage({ searchParams }: Args) {
   // Потолок длины запроса — по code point'ам (одно правило среза, lib/text.ts):
   // String.slice резал бы эмодзи пополам, и в базу ушёл бы битый символ.
   const query = sliceByCodePoints((q ?? '').trim(), 100)
-  const { docs, totalDocs } = query ? await findPosts({ q: query, limit: 50 }) : { docs: [], totalDocs: 0 }
+  const { docs, totalDocs, failed } = query
+    ? await findPosts({ q: query, limit: 50 })
+    : { docs: [], totalDocs: 0, failed: false }
 
   return (
     <section>
@@ -43,9 +45,16 @@ export default async function SearchPage({ searchParams }: Args) {
       {query ? (
         <>
           <p className="muted">
-            {totalDocs > 0 ? `Найдено: ${totalDocs}` : 'Ничего не нашлось. Попробуйте иначе.'}
+            {failed
+              ? // Сбой чтения — не «ничего не нашлось»: раньше мягкая деградация
+                // ленты давала пустой список, и человек читал «ничего не
+                // нашлось» при живой базе (промт КАРМАНА #789).
+                'Поиск сейчас недоступен — попробуйте позже.'
+              : totalDocs > 0
+                ? `Найдено: ${totalDocs}`
+                : 'Ничего не нашлось. Попробуйте иначе.'}
           </p>
-          <PostList posts={docs} heading="h2" />
+          {!failed ? <PostList posts={docs} heading="h2" /> : null}
         </>
       ) : null}
     </section>

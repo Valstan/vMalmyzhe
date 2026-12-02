@@ -145,6 +145,37 @@ def validate_redirect_uri(client: OAuthClient, redirect_uri: str) -> None:
 
 
 # ---------------------------------------------------------------------------
+# Граница значений, которые кладутся в строку authorization code
+# ---------------------------------------------------------------------------
+#
+# Причина (промт КАРМАНА #789). ``code_challenge`` и ``nonce`` приходят из
+# запроса клиента, а колонки в БД ограничены: ``oauth_auth_codes.code_challenge``
+# — ``varchar(128)``, ``oauth_auth_codes.nonce`` — ``varchar(255)``. Длинное
+# значение упиралось в ограничение колонки: Postgres отдавал «value too long for
+# type character varying(128)», то есть 500 на ПУБЛИЧНОМ ``/oidc/authorize``
+# вместо отказа по существу. Проверка — на границе, до записи: мусорный
+# параметр = ``invalid_request`` (клиенту), а не падение сервиса.
+#
+# Потолки — по ширине колонок, то есть ровно то, что база примет без ошибки.
+# Ничего живого не отсекается: ``code_challenge`` по RFC 7636 — это
+# BASE64URL(SHA256(verifier)), 43 символа; ``nonce`` — непрозрачная строка.
+MAX_CODE_CHALLENGE_LEN = 128
+MAX_NONCE_LEN = 255
+
+
+def check_code_row_values(code_challenge: Optional[str], nonce: Optional[str]) -> None:
+    """Проверить значения, которые лягут в строку кода (до записи в БД).
+
+    Одно место на сервис: правило живёт тут, а не в маршруте authorize, — иначе
+    следующий вызывающий правило обойдёт.
+    """
+    if code_challenge and len(code_challenge) > MAX_CODE_CHALLENGE_LEN:
+        raise OidcError("invalid_request", "code_challenge is too long")
+    if nonce and len(nonce) > MAX_NONCE_LEN:
+        raise OidcError("invalid_request", "nonce is too long")
+
+
+# ---------------------------------------------------------------------------
 # Свежесть аутентификации: prompt и max_age (OIDC Core §3.1.2.1)
 # ---------------------------------------------------------------------------
 #
@@ -259,6 +290,10 @@ async def issue_auth_code(
     elif not client.is_confidential:
         # Public-клиент без PKCE — запрещено (MUST).
         raise OidcError("invalid_request", "PKCE (S256) is required for public clients")
+    # Граница значений, которые лягут в строку кода: длинный challenge или
+    # nonce роняли запись в БД (500 на публичном /oidc/authorize) — теперь это
+    # протокольный отказ по существу (промт КАРМАНА #789).
+    check_code_row_values(code_challenge, nonce)
 
     raw = secrets.token_urlsafe(32)
     now = _utcnow()

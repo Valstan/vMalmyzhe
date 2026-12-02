@@ -25,3 +25,19 @@ import { parseCanonicalInt } from './canonicalNumber'
  */
 export const parsePageNumber = (raw: string | null | undefined): number | undefined =>
   parseCanonicalInt(raw)
+
+/**
+ * Номер страницы ПАГИНАЦИИ ЛЕНТЫ: каноничное целое от второго.
+ *
+ * Правило «первая страница идёт отдельным адресом» — одно на проект (промт
+ * КАРМАНА #789). Прежде одинаковая проверка «каноничное целое И не меньше
+ * двух» жила в двух маршрутах (`/news/page/[n]` и
+ * `/news/section/[slug]/page/[n]`) — копия копии: правка в одной не доезжала в
+ * другую.
+ *
+ * @returns номер страницы или undefined, если такой страницы нет
+ */
+export const parseFeedPageNumber = (raw: string | null | undefined): number | undefined => {
+  const page = parsePageNumber(raw)
+  return page !== undefined && page >= 2 ? page : undefined
+}

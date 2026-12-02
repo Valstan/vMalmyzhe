@@ -47,6 +47,22 @@ export type BannerDoc = {
 
 export const POSTS_PER_PAGE = 20
 
+/**
+ * Страница ленты — постов и ЧТО ПРОИЗОШЛО при чтении.
+ *
+ * `failed` — различение «постов нет» и «ленту не прочитало». Без него пустой
+ * список значил оба случая сразу, и страница решала по нему «страницы нет»:
+ * сбой чтения давал ложный 404, закэшированный ISR'ом на минуту (промт
+ * КАРМАНА #789). Правило — одно на проект: «не знаем» и «нет» — разные вещи.
+ */
+export type PostsPage = {
+  docs: PostListItem[]
+  totalPages: number
+  totalDocs: number
+  /** true — чтение упало (мягкая деградация), а не «постов нет». */
+  failed: boolean
+}
+
 export async function getSections(): Promise<SectionDoc[]> {
   try {
     return await withRetry(async () => {
@@ -135,7 +151,7 @@ export async function findPosts({
   q?: string
   page?: number
   limit?: number
-} = {}): Promise<{ docs: PostListItem[]; totalPages: number; totalDocs: number }> {
+} = {}): Promise<PostsPage> {
   try {
     return await withRetry(async () => {
       const payload = await getPayload({ config })
@@ -157,9 +173,19 @@ export async function findPosts({
         docs: res.docs as PostListItem[],
         totalPages: res.totalPages,
         totalDocs: res.totalDocs,
+        failed: false,
       }
     })
   } catch (err) {
-    return degraded('portal/findPosts', { docs: [], totalPages: 0, totalDocs: 0 }, err)
+    // Сбой чтения — НЕ «постов нет»: мягкая деградация остаётся (одна
+    // сбойная выборка не должна ронять страницу), но вызывающий код обязан
+    // узнать, что список пуст НЕ из-за отсутствия постов. Иначе страница
+    // пагинации отвечает «такой страницы нет» и ISR кэширует ложный 404
+    // (промт КАРМАНА #789).
+    return degraded(
+      'portal/findPosts',
+      { docs: [], totalPages: 0, totalDocs: 0, failed: true },
+      err,
+    )
   }
 }
