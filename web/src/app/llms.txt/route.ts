@@ -3,6 +3,7 @@ import { getPayload } from 'payload'
 
 import { postDateIso } from '../../lib/format'
 import { extractText } from '../../lib/lexicalText'
+import { feedUnavailable, readFeedPosts, readFeedSections } from '../../lib/machineFeeds'
 import { CONTACTS, SITE_DESC, SITE_NAME, SITE_URL } from '../../lib/site'
 
 // /llms.txt — краткая карта сайта для языковых моделей (складывающийся стандарт
@@ -14,15 +15,6 @@ import { CONTACTS, SITE_DESC, SITE_NAME, SITE_URL } from '../../lib/site'
 // force-dynamic — как в sitemap: строим против реальной прод-БД, не запекаем.
 export const dynamic = 'force-dynamic'
 
-type PostDoc = {
-  title?: string | null
-  slug?: string | null
-  date?: string | null
-  publishedAt?: string | null
-  content?: unknown
-  section?: { title?: string | null } | number | null
-}
-
 // Первые осмысленные слова из lexical-контента — одной строкой.
 // Правило «плейн-текст из lexical» одно на весь проект — lib/lexicalText
 // (там же, откуда description для метаданных и выжимка в rss.xml). Копия в
@@ -30,6 +22,20 @@ type PostDoc = {
 const SUMMARY_LIMIT = 180
 
 export async function GET(): Promise<Response> {
+  let posts: Awaited<ReturnType<typeof readFeedPosts>>
+  let sections: Awaited<ReturnType<typeof readFeedSections>>
+  try {
+    const payload = await getPayload({ config })
+    sections = await readFeedSections(payload)
+    posts = await readFeedPosts(payload)
+  } catch (e) {
+    // Сбой чтения — НЕ «материалов нет». Раньше ошибка базы глоталась, и канал
+    // отдавал 200 с почти пустым файлом (и кэшем на 15 минут): для модели это
+    // выглядело как «на сайте нет ничего». Теперь — 503 и без кэша: «попробуй
+    // позже» (промт КАРМАНА #895).
+    return feedUnavailable('llms.txt', e)
+  }
+
   const lines: string[] = [
     `# ${SITE_NAME}`,
     '',
@@ -41,52 +47,33 @@ export async function GET(): Promise<Response> {
     '',
   ]
 
-  try {
-    const payload = await getPayload({ config })
-
-    const sections = await payload.find({
-      collection: 'sections',
-      depth: 0,
-      limit: 100,
-      pagination: false,
-    })
-    if (sections.docs.length) {
-      lines.push('## Разделы', '')
-      for (const s of sections.docs as { title?: string | null; slug?: string | null }[]) {
-        if (!s.slug) continue
-        lines.push(`- [${s.title ?? s.slug}](${SITE_URL}/news/section/${encodeURIComponent(s.slug)})`)
-      }
-      lines.push('')
+  if (sections.length) {
+    lines.push('## Разделы', '')
+    for (const s of sections) {
+      if (!s.slug) continue
+      lines.push(`- [${s.title ?? s.slug}](${SITE_URL}/news/section/${encodeURIComponent(s.slug)})`)
     }
+    lines.push('')
+  }
 
-    const posts = await payload.find({
-      collection: 'posts',
-      where: { _status: { equals: 'published' } },
-      sort: '-date',
-      depth: 1,
-      limit: 50,
-    })
-    if (posts.docs.length) {
-      lines.push('## Свежие материалы', '')
-      for (const p of posts.docs as PostDoc[]) {
-        if (!p.slug) continue
-        // Дата новости — по тому же правилу, что и на сайте (lib/format.ts):
-        // по московскому времени. Раньше здесь был `slice(0, 10)` от ISO-строки,
-        // то есть по-UTC, — и для вечернего поста llms.txt называл дату на
-        // день раньше, чем её показывал сайт (промт КАРМАНА #554).
-        const date = postDateIso(p.date || p.publishedAt)
-        const section =
-          typeof p.section === 'object' && p.section?.title ? ` · ${p.section.title}` : ''
-        const summary = extractText(p.content, SUMMARY_LIMIT)
-        lines.push(
-          `- [${p.title ?? p.slug}](${SITE_URL}/news/${encodeURIComponent(p.slug)})` +
-            ` — ${date}${section}${summary ? `. ${summary}` : ''}`,
-        )
-      }
-      lines.push('')
+  if (posts.length) {
+    lines.push('## Свежие материалы', '')
+    for (const p of posts) {
+      if (!p.slug) continue
+      // Дата новости — по тому же правилу, что и на сайте (lib/format.ts):
+      // по московскому времени. Раньше здесь был `slice(0, 10)` от ISO-строки,
+      // то есть по-UTC, — и для вечернего поста llms.txt называл дату на
+      // день раньше, чем её показывал сайт (промт КАРМАНА #554).
+      const date = postDateIso(p.date || p.publishedAt)
+      const section =
+        typeof p.section === 'object' && p.section?.title ? ` · ${p.section.title}` : ''
+      const summary = extractText(p.content, SUMMARY_LIMIT)
+      lines.push(
+        `- [${p.title ?? p.slug}](${SITE_URL}/news/${encodeURIComponent(p.slug)})` +
+          ` — ${date}${section}${summary ? `. ${summary}` : ''}`,
+      )
     }
-  } catch (e) {
-    console.error('[llms.txt] query failed:', e)
+    lines.push('')
   }
 
   lines.push('## Ещё', '', `- [Все новости](${SITE_URL}/news)`, `- [Поиск](${SITE_URL}/search)`, '')

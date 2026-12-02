@@ -71,3 +71,21 @@ describe('sitemap: карта не обрезается молча', () => {
     expect(slugs).toEqual(['post-1', 'post-2', 'post-3'])
   })
 })
+
+// Честность карты (промт КАРМАНА #895).
+//
+// Причина. Сбой чтения базы глотался, и робот получал 200 с картой из трёх
+// адресов. Для робота это «этих страниц у сайта нет» — и старые новости
+// выпадали из индекса. Теперь ошибка пробрасывается: Next ответит 500, робот
+// придёт позже, а в журнале видно, что именно сломалось.
+describe('sitemap: сбой чтения не выглядит как полная карта', () => {
+  it('ошибка базы пробрасывается, а не отдаётся обрезанная карта', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', undefined)
+    vi.resetModules()
+    find.mockRejectedValue(new Error('ECONNREFUSED 127.0.0.1:5432'))
+
+    const { default: sitemap } = await import('./sitemap')
+
+    await expect(sitemap()).rejects.toThrow('ECONNREFUSED')
+  })
+})

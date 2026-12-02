@@ -6,6 +6,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // docs/brain/sessions/2026-12-01-prompt-412-safe-maintenance.md). Маршрут
 // ходит в базу, поэтому база здесь — подставная: проверяем решения маршрута,
 // а не работу Payload.
+//
+// ⚠️ Подставная база обязана отвечать на запросы ПО ТЕМ ЖЕ ПРАВИЛАМ, что и
+// Payload (промт КАРМАНА #895). Раньше мок отдавал «ссылающиеся» посты на
+// ЛЮБОЙ запрос с `where.or` — то есть на вопрос «кого этот запрос вообще
+// выбирает» отвечал «всех». Из-за этого проверка ссылок на медиа проходила
+// всегда: картинка, на которую ссылался ТОЛЬКО ТЕКСТ чужого поста, считалась
+// занятой — и тест был зелёным при коде, который её удалял. Теперь мок
+// отбирает документы по условию запроса, как это делает база.
 
 const { find, create, update, remove, logger } = vi.hoisted(() => ({
   find: vi.fn(),
@@ -22,35 +30,107 @@ vi.mock('../../../../payload.config', () => ({ default: {} }))
 
 import { POST } from './route'
 
-type PostDoc = {
+// ── Подставная база ────────────────────────────────────────────────────────
+
+type Row = {
   id: number
   title?: string | null
   _status?: string
   date?: string | null
   publishedAt?: string | null
+  createdAt?: string
   section?: unknown
   cover?: unknown
   gallery?: unknown
   content?: unknown
+  heroImage?: unknown
+  image?: unknown
   source?: { vkPostId?: string | null } | null
 }
 
-// Что отдаёт база: свой пост по vkPostId, «недавние» посты для поиска дубля и
-// посты, ссылающиеся на медиа.
-let byVkPostId: PostDoc[] = []
-let recent: PostDoc[] = []
-let referencing: PostDoc[] = []
+type Tables = {
+  posts: Row[]
+  pages: Row[]
+  banners: Row[]
+}
+
+let db: Tables = { posts: [], pages: [], banners: [] }
+
+// id связи: связь может прийти и объектом, и самим id.
+const mediaIdOf = (value: unknown): number | undefined => {
+  if (typeof value === 'number') return value
+  if (value && typeof value === 'object' && 'id' in value) {
+    const id = (value as { id?: unknown }).id
+    if (typeof id === 'number') return id
+  }
+  return undefined
+}
+
+const galleryIdsOf = (value: unknown): number[] => {
+  if (!Array.isArray(value)) return []
+  return value
+    .map(mediaIdOf)
+    .filter((id): id is number => id !== undefined)
+}
+
+// Совпадение с `where.or`: [{cover: {equals: 11}}, {gallery: {equals: 12}}].
+const matchesOr = (row: Row, or: unknown): boolean => {
+  if (!Array.isArray(or)) return false
+  return or.some((clause) => {
+    if (!clause || typeof clause !== 'object') return false
+    for (const [field, condition] of Object.entries(clause as Record<string, unknown>)) {
+      const equals = (condition as { equals?: unknown } | undefined)?.equals
+      if (typeof equals !== 'number') continue
+      if (field === 'cover' && mediaIdOf(row.cover) === equals) return true
+      if (field === 'gallery' && galleryIdsOf(row.gallery).includes(equals)) return true
+      if (field === 'heroImage' && mediaIdOf(row.heroImage) === equals) return true
+      if (field === 'image' && mediaIdOf(row.image) === equals) return true
+    }
+    return false
+  })
+}
+
+// Совпадение с остальными условиями, которые использует маршрут.
+const matches = (row: Row, where?: Record<string, unknown>): boolean => {
+  if (!where) return true
+  const byVkPostId = where['source.vkPostId'] as { equals?: string } | undefined
+  if (byVkPostId) {
+    return row.source?.vkPostId === byVkPostId.equals
+  }
+  const createdAt = where.createdAt as { greater_than?: string } | undefined
+  if (createdAt) {
+    return Boolean(row.createdAt && createdAt.greater_than && row.createdAt > createdAt.greater_than)
+  }
+  const content = where.content as { exists?: boolean } | undefined
+  if (content?.exists === true) {
+    return row.content !== null && row.content !== undefined
+  }
+  if (where.or) return matchesOr(row, where.or)
+  return true
+}
 
 const setupFind = () => {
   find.mockImplementation(
-    async ({ collection, where }: { collection: string; where?: Record<string, unknown> }) => {
-      if (collection === 'sections') return { docs: [] }
-      if (collection === 'banners') return { docs: [] }
-      if (collection === 'pages') return { docs: [] }
-      if (where?.['source.vkPostId']) return { docs: byVkPostId }
-      if (where?.createdAt) return { docs: recent }
-      if (where?.or) return { docs: referencing }
-      return { docs: [] }
+    async ({
+      collection,
+      where,
+      page,
+      limit,
+    }: {
+      collection: string
+      where?: Record<string, unknown>
+      page?: number
+      limit?: number
+    }) => {
+      if (collection === 'sections') return { docs: [], totalPages: 1 }
+      const table = (db as unknown as Record<string, Row[]>)[collection] ?? []
+      const matched = table.filter((row) => matches(row, where))
+      const size = limit ?? matched.length ?? 0
+      const start = ((page ?? 1) - 1) * size
+      return {
+        docs: matched.slice(start, start + size),
+        totalPages: Math.max(1, Math.ceil(matched.length / Math.max(size, 1))),
+      }
     },
   )
 }
@@ -79,14 +159,23 @@ describe('POST /api/ingest/posts', () => {
     vi.clearAllMocks()
     vi.stubEnv('GATEWAY_KEY_VMALMYZHE', 'delivery-key')
     vi.stubEnv('INGEST_PUBLISH_KEY', 'publish-key')
-    byVkPostId = []
-    recent = []
-    referencing = []
+    db = { posts: [], pages: [], banners: [] }
     setupFind()
     create.mockImplementation(async ({ collection }: { collection: string }) =>
       collection === 'media' ? { id: 20 } : { id: 77 },
     )
-    update.mockResolvedValue({ id: 5 })
+    // Обновление поста меняет документ в базе: `undefined` — «поле не
+    // передано» (Payload берёт прежнее значение), `null` — «снять поле».
+    update.mockImplementation(async ({ id, data }: { id: number; data: Row }) => {
+      const doc = db.posts.find((p) => p.id === id)
+      if (doc) {
+        if (data.cover !== undefined) doc.cover = data.cover
+        if (data.gallery !== undefined) doc.gallery = data.gallery
+        if (data.content !== undefined) doc.content = data.content
+        if (data.title !== undefined) doc.title = data.title
+      }
+      return { id }
+    })
     // Сеть в тестах не нужна: картинка «приезжает» маленькой картинкой.
     vi.stubGlobal(
       'fetch',
@@ -118,7 +207,7 @@ describe('POST /api/ingest/posts', () => {
   })
 
   it('повторная доставка без даты сохраняет прежние даты поста', async () => {
-    byVkPostId = [
+    db.posts = [
       {
         id: 5,
         _status: 'draft',
@@ -137,7 +226,7 @@ describe('POST /api/ingest/posts', () => {
   })
 
   it('заменённые медиа удаляются, а те, на которые есть ссылка, — нет', async () => {
-    byVkPostId = [
+    db.posts = [
       {
         id: 5,
         _status: 'draft',
@@ -147,9 +236,9 @@ describe('POST /api/ingest/posts', () => {
         gallery: [{ id: 12 }],
         source: { vkPostId: '-1_2' },
       },
+      // На картинку 12 ссылается другой пост — удалять её нельзя.
+      { id: 9, cover: null, gallery: [{ id: 12 }] },
     ]
-    // На картинку 12 ссылается другой пост — удалять её нельзя.
-    referencing = [{ id: 9, cover: null, gallery: [{ id: 12 }] }]
 
     const res = await deliver({ ...validPost, images: ['https://cdn.test/a.jpg'] })
     expect(res.status).toBe(200)
@@ -164,7 +253,7 @@ describe('POST /api/ingest/posts', () => {
     // доставка неполная. Раньше прежние файлы всё равно освобождались, а пост
     // продолжал на них ссылаться: FK уводил ссылку в null (обложка) или
     // удалял её (галерея) — картинки поста МОЛЧА пропадали.
-    byVkPostId = [
+    db.posts = [
       {
         id: 5,
         _status: 'draft',
@@ -192,8 +281,8 @@ describe('POST /api/ingest/posts', () => {
     })
     expect(res.status).toBe(200)
 
-    // Прежние картинки остаются у поста: поля не трогаем (undefined — «поле не
-    // передано», Payload берёт прежнее значение).
+    // Прежние картинки остаются у поста: поля не трогаем (undefined — «поле
+    // не передано», Payload берёт прежнее значение).
     const data = update.mock.calls[0][0].data
     expect(data.cover).toBeUndefined()
     expect(data.gallery).toBeUndefined()
@@ -215,7 +304,7 @@ describe('POST /api/ingest/posts', () => {
     // Раньше обложка и галерея снимались «undefined» — а для Payload это «поле
     // не передано», то есть прежнее значение. Ссылка оставалась на файлы,
     // которые освобождались, — картинка исчезала с чужого места молча (FK).
-    byVkPostId = [
+    db.posts = [
       {
         id: 5,
         _status: 'draft',
@@ -247,7 +336,7 @@ describe('POST /api/ingest/posts', () => {
     // (частично доставленных) файлов, а потом освобождал их как «не дошедшие
     // до поста»: FK обнулял upload-узел, и картинки в тексте МОЛЧА пропадали —
     // ровно то, что обещание #492 запрещало.
-    byVkPostId = [
+    db.posts = [
       {
         id: 5,
         _status: 'draft',
@@ -296,7 +385,7 @@ describe('POST /api/ingest/posts', () => {
   })
 
   it('полная доставка: список картинок поста заменяется целиком', async () => {
-    byVkPostId = [
+    db.posts = [
       {
         id: 5,
         _status: 'draft',
@@ -319,7 +408,7 @@ describe('POST /api/ingest/posts', () => {
     // У постов и страниц есть черновики. Если смотреть только опубликованные
     // версии, картинка из несохранённой правки выглядит свободной — и файл
     // удалился бы под рукой редактора (FK — set null, то есть молча).
-    byVkPostId = [
+    db.posts = [
       {
         id: 5,
         _status: 'draft',
@@ -346,8 +435,13 @@ describe('POST /api/ingest/posts', () => {
   })
 
   it('дубль по заголовку в другом регистре — пропускается', async () => {
-    recent = [
-      { id: 9, title: 'Открытие «умной» площадки', source: { vkPostId: '-9_9' } },
+    db.posts = [
+      {
+        id: 9,
+        title: 'Открытие «умной» площадки',
+        createdAt: '2026-12-01T08:00:00.000Z',
+        source: { vkPostId: '-9_9' },
+      },
     ]
 
     const res = await deliver({
@@ -392,14 +486,51 @@ describe('POST /api/ingest/posts', () => {
   })
 
   it('файл, на который ссылается только ТЕКСТ чужого поста, не удаляется', async () => {
-    // Причина (промт КАРМАНА #875). Правило «список картинок поста — целое»
-    // (#492, #526) живёт в плане доставки, но на стороне ОСВОБОЖДЕНИЯ применялась
-    // только его часть: проверка «на файл ещё кто-то ссылается» смотрела на
-    // обложку и галерею, а картинки в ТЕКСТЕ поста — нет. Ссылка на картинку в
-    // тексте лежит прямо в jsonb (внешнего ключа на неё нет — проверено по схеме
-    // БД), поэтому удаление файла не гасило узел: картинка просто исчезала со
+    // Причина (промт КАРМАНА #875 и #895). Правило «список картинок поста —
+    // целое» (#492, #526) живёт в плане доставки, но на стороне ОСВОБОЖДЕНИЯ
+    // применялась только его часть: проверка «на файл ещё кто-то ссылается»
+    // выбирала посты по обложке и галерее, а картинки в ТЕКСТЕ поста — нет.
+    // Ссылка на картинку в тексте лежит прямо в jsonb (внешнего ключа на неё
+    // нет), поэтому удаление файла не гасило узел: картинка просто исчезала со
     // страницы, молча и без единой ошибки.
-    byVkPostId = [
+    //
+    // Именно этот тест раньше был ЗЕЛЁНЫМ на сломанном коде: подставная база
+    // отдавала «ссылающийся» пост на любой запрос с where.or, то есть
+    // отвечала на вопрос «кого этот запрос выбирает» — «всех».
+    db.posts = [
+      {
+        id: 5,
+        _status: 'draft',
+        date: '2026-11-20T08:00:00.000Z',
+        section: { id: 2 },
+        cover: { id: 13 },
+        gallery: [],
+        source: { vkPostId: '-1_2' },
+      },
+      // Чужой пост: картинка 13 — только в ТЕКСТЕ, в обложке и галерее её нет.
+      {
+        id: 9,
+        cover: null,
+        gallery: [],
+        content: {
+          root: {
+            type: 'root',
+            children: [{ type: 'upload', relationTo: 'media', value: 13 }],
+          },
+        },
+      },
+    ]
+
+    await deliver({ ...validPost, images: ['https://cdn.test/a.jpg'] })
+
+    const deletedIds = remove.mock.calls.map(([args]) => (args as { id: number }).id)
+    expect(deletedIds).not.toContain(13)
+  })
+
+  it('файл, на который ссылается только ТЕКСТ чужой страницы, не удаляется', async () => {
+    // То же правило — для статических страниц: картинка в тексте страницы не
+    // защищена внешним ключом, и её исчезновение выглядит так же тихо.
+    db.posts = [
       {
         id: 5,
         _status: 'draft',
@@ -410,12 +541,10 @@ describe('POST /api/ingest/posts', () => {
         source: { vkPostId: '-1_2' },
       },
     ]
-    // Чужой пост: картинка 13 — только в ТЕКСТЕ, в обложке и галерее её нет.
-    referencing = [
+    db.pages = [
       {
-        id: 9,
-        cover: null,
-        gallery: [],
+        id: 3,
+        heroImage: null,
         content: {
           root: {
             type: 'root',
@@ -436,7 +565,7 @@ describe('POST /api/ingest/posts', () => {
     // полностью: только обложка + галерея. Картинка, которую редактор оставил
     // только в тексте поста, при полной доставке выпадала из текста — а её файл
     // оставался в коллекции навсегда (на проде копились осиротевшие файлы).
-    byVkPostId = [
+    db.posts = [
       {
         id: 5,
         _status: 'draft',
@@ -453,7 +582,6 @@ describe('POST /api/ingest/posts', () => {
         source: { vkPostId: '-1_2' },
       },
     ]
-    referencing = []
 
     await deliver({ ...validPost, images: ['https://cdn.test/a.jpg'] })
 
@@ -465,7 +593,7 @@ describe('POST /api/ingest/posts', () => {
     // Пост без текста и без видео пересобирать нечего — текст остаётся прежним,
     // а значит, остаются и картинки в нём. Освобождать их нельзя: они ещё
     // показываются (промт КАРМАНА #875).
-    byVkPostId = [
+    db.posts = [
       {
         id: 5,
         _status: 'draft',
@@ -482,7 +610,6 @@ describe('POST /api/ingest/posts', () => {
         source: { vkPostId: '-1_2' },
       },
     ]
-    referencing = []
 
     await deliver({ vkPostId: '-1_2', sourceUrl: 'https://vk.com/wall-1_2', images: [] })
 

@@ -2,10 +2,11 @@ import config from '@payload-config'
 import { getPayload } from 'payload'
 
 import { extractText } from '../../lib/lexicalText'
+import { feedUnavailable, readFeedPosts, type FeedPost } from '../../lib/machineFeeds'
 import { SITE_DESC, SITE_NAME, SITE_URL } from '../../lib/site'
 
 // /rss.xml — лента новостей. Нужна не столько людям, сколько машинам: агрегаторы
-// и краулеры (в том числе тех, кто наполняет ответы нейросетей) забирают свежее
+// и краулиеры (в том числе тех, кто наполняет ответы нейросетей) забирают свежее
 // именно так, не выкачивая сайт целиком. Для новостного портала это самый
 // дешёвый канал регулярной индексации.
 export const dynamic = 'force-dynamic'
@@ -17,53 +18,42 @@ const escape = (s: string) =>
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
 
-type PostDoc = {
-  title?: string | null
-  slug?: string | null
-  date?: string | null
-  publishedAt?: string | null
-  content?: unknown
-  section?: { title?: string | null } | number | null
-}
-
 // Правило «плейн-текст из lexical» одно на весь проект — lib/lexicalText
 // (там же, откуда description для метаданных). Копия в этом файле разъезжалась
 // с копией в llms.txt: правило обрезки разное.
 const RSS_TEXT_LIMIT = 400
 
 export async function GET(): Promise<Response> {
-  const items: string[] = []
-
+  let posts: FeedPost[]
   try {
     const payload = await getPayload({ config })
-    const posts = await payload.find({
-      collection: 'posts',
-      where: { _status: { equals: 'published' } },
-      sort: '-date',
-      depth: 1,
-      limit: 50,
-    })
+    posts = await readFeedPosts(payload)
+  } catch (e) {
+    // Сбой чтения — НЕ «новостей нет». Раньше ошибка базы глоталась, и канал
+    // отдавал 200 с пустой лентой (и кэшем на 15 минут): для агрегатора это
+    // выглядело как «портал перестал публиковать». Теперь — 503 и без кэша:
+    // «попробуй позже» (промт КАРМАНА #895).
+    return feedUnavailable('rss', e)
+  }
 
-    for (const p of posts.docs as PostDoc[]) {
-      if (!p.slug) continue
-      const url = `${SITE_URL}/news/${encodeURIComponent(p.slug)}`
-      const stamp = p.date || p.publishedAt
-      const category =
-        typeof p.section === 'object' && p.section?.title
-          ? `\n      <category>${escape(p.section.title)}</category>`
-          : ''
-      items.push(
-        `    <item>
+  const items: string[] = []
+  for (const p of posts) {
+    if (!p.slug) continue
+    const url = `${SITE_URL}/news/${encodeURIComponent(p.slug)}`
+    const stamp = p.date || p.publishedAt
+    const category =
+      typeof p.section === 'object' && p.section?.title
+        ? `\n      <category>${escape(p.section.title)}</category>`
+        : ''
+    items.push(
+      `    <item>
       <title>${escape(p.title ?? '')}</title>
       <link>${escape(url)}</link>
       <guid isPermaLink="true">${escape(url)}</guid>${category}
       ${stamp ? `<pubDate>${new Date(stamp).toUTCString()}</pubDate>` : ''}
       <description>${escape(extractText(p.content, RSS_TEXT_LIMIT))}</description>
     </item>`,
-      )
-    }
-  } catch (e) {
-    console.error('[rss] query failed:', e)
+    )
   }
 
   const xml = `<?xml version="1.0" encoding="UTF-8"?>
