@@ -32,7 +32,7 @@ import logging
 import secrets
 import time
 from typing import Any, Dict, Optional, Tuple
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import urlencode
 
 import httpx
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
@@ -41,10 +41,17 @@ from sqlalchemy import select
 from ..accounts import find_user_by_email
 from ..auth import _secret  # секрет подписи — тот же, что у сессии
 from ..b64 import b64d, b64e
-from ..config import get_default_landing, get_vk_app_id, get_vk_redirect_uri
+from ..config import get_vk_app_id, get_vk_redirect_uri
 from ..config import get_session_cookie_domain
-from ..hostnames import ascii_host
 from ..models import RadarUser
+
+# Правило «куда ведёт возврат» живёт в одном месте на сервис —
+# app/return_target.py (промт КАРМАНА #554). Раньше оно было написано здесь,
+# рядом с логикой ВК, и отстало от портала: управляющие символы (TAB/LF/CR)
+# проходили гард, а разбор адреса их выбрасывает — то есть '/\n//evil.example'
+# становился адресом чужого дома. Здесь — только ре-экспорт, чтобы старые
+# импорты (app.oidc.vk_upstream.safe_next) продолжали работать.
+from ..return_target import absolutize_next, safe_next
 
 logger = logging.getLogger(__name__)
 audit = logging.getLogger("esa.audit")
@@ -104,115 +111,6 @@ def verify_oauth_state(blob: str, *, _now: Optional[float] = None) -> Optional[D
         return payload
     except (ValueError, TypeError, json.JSONDecodeError):
         return None
-
-
-def _cookie_domain_suffix() -> Optional[str]:
-    """Суффикс, на который выдаётся сессионная кука (``.вмалмыже.рф`` в punycode).
-
-    ``None`` — кука host-only (локальная разработка), межхостовых возвратов нет.
-    """
-    raw = (get_session_cookie_domain() or "").strip().lower()
-    return raw or None
-
-
-def _host_shares_session(host: str) -> bool:
-    """True, если на этот хост уже распространяется наша сессионная кука.
-
-    Граница доверия для возврата = граница действия сессии. Шире пускать нельзя
-    (open-redirect), уже — бессмысленно: если кука там не действует, пользователь
-    всё равно приедет неавторизованным.
-    """
-    suffix = _cookie_domain_suffix()
-    if not suffix:
-        return False
-    # Кириллический хост и его punycode — одно и то же; сравниваем в ASCII.
-    # Правило одно на сервис — app/hostnames.py (промт КАРМАНА #422).
-    host = ascii_host(host)
-    if not host:
-        return False
-    bare = ascii_host(suffix.lstrip("."))
-    if not bare:
-        return False
-    return host == bare or host.endswith("." + bare)
-
-
-def safe_next(next_url: Optional[str]) -> str:
-    """Куда вернуть пользователя после ВК-входа.
-
-    Пускаем два вида значений:
-
-    1. **Относительный путь** (``/services``) — как было.
-    2. **Абсолютный URL на хосте, который уже делит с нами сессионную куку**
-       (``https://радар.вмалмыже.рф/``).
-
-    Зачем второе: ВК-callback по устройству единого входа всегда приземляется
-    на issuer-хост ``вход.вмалмыже.рф``, и относительный ``next`` разворачивается
-    уже относительно него — пользователь, начавший на ``радар.вмалмыже.рф``,
-    оставался на чужом адресе. Абсолютный возврат отправляет его ровно туда,
-    откуда он пришёл; сессия при этом не теряется, потому что кука выдана на
-    весь ``.вмалмыже.рф``.
-
-    Анти-open-redirect. Список разрешённых хостов не задаётся отдельно, а
-    выводится из домена сессионной куки: возврат разрешён ровно туда, где
-    наша сессия и так действует. Любой чужой хост, схема кроме http/https,
-    протокол-относительный ``//evil`` — отбрасываются в дефолт.
-
-    Обратный слэш (``/\\evil``) — для браузера то же самое, что ``//evil``:
-    он считает обратный слэш разделителем, и ``Location: /\\evil.example``
-    уводит человека на чужой дом. Поэтому путь с обратным слэшем отбрасывается
-    наравне с протокол-относительным.
-
-    Битый адрес (``https://[bad``) — тоже дефолт, а не падение (промт КАРМАНА
-    #467). ``urlsplit`` бросает ``ValueError`` на непригодном IPv6-адресе, а
-    ``next`` приходит ИЗВНЕ: из query публичной страницы входа (``/?next=…``)
-    и публичного входа ВК (``/auth/vk/login?next=…``). Необработанное
-    исключение уводило обе публичные страницы в 500. Тот же класс, что закрыт
-    в #446 для порта в адресе возврата (``service._origin``): адрес извне
-    разбирается внутри ``try``.
-    """
-    fallback = get_default_landing()
-    if not next_url:
-        return fallback
-    if next_url.startswith("/") and not next_url.startswith("//") and "\\" not in next_url:
-        return next_url
-    if next_url.startswith("http://") or next_url.startswith("https://"):
-        try:
-            parts = urlsplit(next_url)
-        except ValueError:
-            # Адрес непригоден («Invalid IPv6 URL» и подобное) — это «не наш
-            # адрес возврата», а не ошибка сервиса.
-            return fallback
-        if parts.scheme in ("http", "https") and _host_shares_session(parts.hostname or ""):
-            return next_url
-    return fallback
-
-
-def absolutize_next(next_url: Optional[str], origin_host: Optional[str]) -> str:
-    """Привязать относительный ``next`` к хосту, с которого начали вход.
-
-    Вызывается на ``/auth/vk/login``: там ``Host`` — это ещё родной хост сервиса
-    (радар / портал), а на callback'е его уже не узнать (он всегда issuer).
-
-    Схему берём **https**, а не из запроса: nginx слушает 80, TLS терминируется
-    на edge провайдера, поэтому ``X-Forwarded-Proto`` приезжает ``http`` и
-    вернул бы пользователя на небезопасный адрес.
-
-    Хост не из нашей куки-зоны → оставляем путь относительным: деградация к
-    прежнему поведению, а не открытый редирект.
-
-    Обратный слэш в пути (``/\\evil``) — браузер считает его разделителем,
-    как прямой: такой путь уводит на чужой дом, поэтому он отбрасывается
-    наравне с протокол-относительным.
-    """
-    if next_url and (next_url.startswith("http://") or next_url.startswith("https://")):
-        return safe_next(next_url)
-    fallback = get_default_landing()
-    path = next_url if (next_url and next_url.startswith("/")) else fallback
-    if path.startswith("//") or "\\" in path:
-        path = fallback
-    if origin_host and _host_shares_session(origin_host):
-        return f"https://{origin_host.strip().rstrip('.')}{path}"
-    return path
 
 
 # ---------------------------------------------------------------------------
@@ -405,7 +303,7 @@ async def find_or_create_user(session, vk_user: Dict[str, Any]) -> RadarUser:
     return user
 
 
-# Страница входа и issuer — единая строка, чтобы не расходились.
+# Страница входа и issuer — единая строка, чтобы не разходились.
 __all__ = [
     "OAUTH_STATE_COOKIE",
     "OAUTH_STATE_TTL",

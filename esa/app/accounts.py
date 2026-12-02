@@ -32,6 +32,7 @@ import logging
 from typing import Optional
 
 from sqlalchemy import func, select
+from sqlalchemy.exc import IntegrityError
 
 from .config import get_invite_code, get_owner_logins
 from .models import RadarUser
@@ -227,7 +228,25 @@ async def register_user(
         display_name=display_name or None,
     )
     session.add(user)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Гонка регистрации (промт КАРМАНА #554). Проверка занятости и запись —
+        # две разные операции, и между ними есть окно: два одновременных
+        # запроса с одним логином оба проходят проверку «свободно», и второй
+        # падает на уникальном индексе. Исключение никто не ловил, то есть
+        # гонка отдавала 500 («сервер сломался») вместо внятного 409 с кодом
+        # причины, который читает портал.
+        #
+        # Разбор: спрашиваем у БД, кто именно занят, и отдаём тот же отказ, что
+        # и при обычной проверке. Если никто не занят — отказ не наш, отдаём
+        # исключение как есть (не маскируем чужую ошибку).
+        await session.rollback()
+        if await find_user_by_login(session, normalized) is not None:
+            raise LoginTaken("Логин занят")
+        if trimmed_email and await find_user_by_email(session, trimmed_email) is not None:
+            raise EmailTaken("Электронная почта уже занята")
+        raise
     await session.refresh(user)
     logger.info("Account registered: %s", user.login)
     return user

@@ -1,6 +1,7 @@
 import config from '@payload-config'
 import { getPayload } from 'payload'
 
+import { postDateIso } from '../../lib/format'
 import { extractText } from '../../lib/lexicalText'
 import { CONTACTS, SITE_DESC, SITE_NAME, SITE_URL } from '../../lib/site'
 
@@ -69,7 +70,11 @@ export async function GET(): Promise<Response> {
       lines.push('## Свежие материалы', '')
       for (const p of posts.docs as PostDoc[]) {
         if (!p.slug) continue
-        const date = (p.date || p.publishedAt || '').slice(0, 10)
+        // Дата новости — по тому же правилу, что и на сайте (lib/format.ts):
+        // по московскому времени. Раньше здесь был `slice(0, 10)` от ISO-строки,
+        // то есть по-UTC, — и для вечернего поста llms.txt называл дату на
+        // день раньше, чем её показывал сайт (промт КАРМАНА #554).
+        const date = postDateIso(p.date || p.publishedAt)
         const section =
           typeof p.section === 'object' && p.section?.title ? ` · ${p.section.title}` : ''
         const summary = extractText(p.content, SUMMARY_LIMIT)
