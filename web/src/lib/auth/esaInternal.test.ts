@@ -133,6 +133,24 @@ describe('вход и регистрация', () => {
     })
   })
 
+  it('отказ по проверке данных — это «плохие данные», а не «сервис недоступен»', async () => {
+    // Причина (промт КАРМАНА #544). Статуса 422 в карте кодов не было, и отказ
+    // по проверке тела попадал в запасной код 'unavailable' — портал показывал
+    // «Единая система авторизации сейчас недоступна», хотя сервис жив и жив
+    // именно потому, что отказал по существу. То есть человеку говорили неправду.
+    vi.stubEnv('ESA_INTERNAL_URL', 'http://127.0.0.1:8010')
+    vi.stubEnv('ESA_INTERNAL_TOKEN', 'shared')
+    const fetchMock = vi.fn()
+    vi.stubGlobal('fetch', fetchMock)
+
+    fetchMock.mockResolvedValueOnce(json({ detail: [{ loc: ['body', 'login'], msg: 'too short' }] }, 422))
+    expect(await esaLogin('iv', 'password123')).toEqual({
+      ok: false,
+      status: 422,
+      code: 'invalid_request',
+    })
+  })
+
   it('сетевой сбой — это unavailable, а не падение', async () => {
     vi.stubEnv('ESA_INTERNAL_URL', 'http://127.0.0.1:8010')
     vi.stubEnv('ESA_INTERNAL_TOKEN', 'shared')

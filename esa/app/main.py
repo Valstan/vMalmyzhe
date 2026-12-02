@@ -44,6 +44,21 @@ STATIC_DIR = Path(__file__).resolve().parent / "static"
 # Префикс внутреннего API: наружу (в интернет) эти маршруты не выставляются.
 INTERNAL_PREFIX = "/internal"
 
+# Текст отказа по проверке тела запроса — ОДНО место (промт КАРМАНА #544).
+#
+# ``detail`` внутреннего API — короткая форма: её читает портал, и она
+# закреплена контрактом («Некорректные данные запроса»). ``message`` — полная
+# форма для человека.
+#
+# Зачем ``message`` рядом со списком проверок. Тело 422 отдаёт ``detail``
+# СПИСИКОМ проверок (контракт менять нельзя), а список, положенный в
+# текстовое поле страницы входа, превращается в «[object Object]»: человек на
+# вход.вмалмыже.рф, введший при регистрации пароль короче 8 знаков, видел не
+# текст отказа, а мусор. Теперь текст едет отдельным полем — его и показывает
+# страница.
+VALIDATION_DETAIL = "Некорректные данные запроса"
+VALIDATION_MESSAGE = f"{VALIDATION_DETAIL} — проверьте логин и пароль."
+
 
 def configure_logging() -> None:
     """Логи сервиса + отдельный поток audit-логов."""
@@ -137,7 +152,7 @@ def create_app() -> FastAPI:
         тело не в том формате → 422 → 500.
         """
         if request.url.path.startswith(INTERNAL_PREFIX):
-            return JSONResponse({"detail": "Некорректные данные запроса"}, status_code=400)
+            return JSONResponse({"detail": VALIDATION_DETAIL}, status_code=400)
         items = [
             {
                 "loc": [str(part) for part in err.get("loc", ())],
@@ -146,7 +161,13 @@ def create_app() -> FastAPI:
             }
             for err in exc.errors()
         ]
-        return JSONResponse({"detail": items}, status_code=422)
+        # ``detail`` — список (контракт), ``message`` — текст для человека
+        # (промт КАРМАНА #544): список в текстовом поле страницы входа
+        # превращается в «[object Object]».
+        return JSONResponse(
+            {"detail": items, "message": VALIDATION_MESSAGE},
+            status_code=422,
+        )
 
     return app
 

@@ -26,9 +26,15 @@ import logging
 from typing import Any, Dict, Optional
 
 from fastapi import APIRouter, Header, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import ConfigDict
 
-from ..accounts import AccountError, find_user_by_login, register_user
+from ..accounts import (
+    AccountError,
+    LoginIn,
+    RegisterIn,
+    find_user_by_login,
+    register_user,
+)
 from ..auth import (
     session_cookie,
     session_fragment,
@@ -56,16 +62,21 @@ SESSION_HEADER = "X-ESA-Session"
 INTERNAL_TOKEN_HEADER = "X-ESA-Internal-Token"
 
 
-class InternalLoginIn(BaseModel):
-    login: str = Field(..., min_length=1, max_length=64)
-    password: str = Field(..., min_length=1, max_length=256)
+# Правило «логин и пароль» — в ``app/accounts.py`` (одно место на сервис).
+# Здесь модели — наследники: поля и проверки берутся оттуда, а имя класса в
+# описании API остаётся прежним (``InternalLoginIn``/``InternalRegisterIn``) —
+# описание API опубликовано, и переименовывать компонент без нужды нельзя
+# (промт КАРМАНА #544).
+class InternalLoginIn(LoginIn):
+    """Тело внутреннего входа — то же правило, что и у публичного."""
+
+    model_config = ConfigDict(title="InternalLoginIn")
 
 
-class InternalRegisterIn(BaseModel):
-    login: str = Field(..., min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_.-]+$")
-    password: str = Field(..., min_length=8, max_length=256)
-    email: Optional[str] = Field(None, max_length=255)
-    invite_code: Optional[str] = Field(None, max_length=128)
+class InternalRegisterIn(RegisterIn):
+    """Тело внутренней регистрации — то же правило, что и у публичной."""
+
+    model_config = ConfigDict(title="InternalRegisterIn")
 
 
 # ---------------------------------------------------------------------------

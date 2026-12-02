@@ -78,13 +78,75 @@ describe('POST /api/auth/password', () => {
   })
 
   it('без NEXT_PUBLIC_SERVER_URL отказ — редирект на страницу входа, а не 500', async () => {
+    // Причина (промт КАРМАНА #544): отказ теперь определяет СЕРВИС (правило
+    // «логин/пароль» — одно место, у него), а не копия правила в портале.
+    // Проверка формы отказа та же: редирект на страницу входа, а не 500.
     vi.stubEnv('NEXT_PUBLIC_SERVER_URL', undefined)
-    const res = await POST(post({ login: 'x', password: 'short' }))
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ code: 'invalid_credentials' }), {
+            status: 401,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    )
+    const res = await POST(post({ login: 'ivan', password: 'long-password' }))
 
     expect(res.status).toBe(303)
     expect(res.headers.get('location')).toBe(
-      'https://portal.example/login?error=invalid_request',
+      'https://portal.example/login?error=invalid_credentials',
     )
+  })
+
+  it('вход с паролем короче 8 знаков уходит к сервису, а не отказом портала', async () => {
+    // Причина (промт КАРМАНА #544). Копия правила «логин/пароль» в портале
+    // была строже сервиса и одинаковой для обоих режимов: пароль короче
+    // 8 знаков (перенесённые со Сарафана аккаунты) сервис принимает, а портал
+    // отказывал человеку во входе — и показывал текст от ПРАВИЛА РЕГИСТРАЦИИ
+    // («пароль — от 8 знаков»), то есть говорил неправду.
+    // Теперь правило одно — у сервиса; портал передаёт данные и показывает
+    // его отказ.
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', 'https://portal.example')
+    const fetchMock = vi.fn(
+      async () =>
+        new Response(JSON.stringify({ ok: true, user: ESA_USER, session: ESA_SESSION }), {
+          status: 200,
+          headers: { 'content-type': 'application/json' },
+        }),
+    )
+    vi.stubGlobal('fetch', fetchMock)
+
+    const res = await POST(post({ login: 'ivan', password: 'short', next: '/news' }))
+
+    expect(res.status).toBe(303)
+    expect(res.headers.get('location')).toBe('https://portal.example/news')
+    expect(fetchMock).toHaveBeenCalled()
+  })
+
+  it('отказ сервиса по регистрации показан с его кодом и режимом', async () => {
+    // Плохие данные решает сервис: его отказ доезжает до человека как есть —
+    // вместе с кодом причины и режимом формы.
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', 'https://portal.example')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(
+        async () =>
+          new Response(JSON.stringify({ detail: 'Некорректные данные запроса' }), {
+            status: 400,
+            headers: { 'content-type': 'application/json' },
+          }),
+      ),
+    )
+
+    const res = await POST(post({ mode: 'register', login: 'ivan', password: 'short' }))
+
+    expect(res.status).toBe(303)
+    const location = new URL(res.headers.get('location') ?? '')
+    expect(location.pathname).toBe('/login')
+    expect(location.searchParams.get('error')).toBe('invalid_request')
+    expect(location.searchParams.get('mode')).toBe('register')
   })
 
   it('без NEXT_PUBLIC_SERVER_URL успешный вход — редирект на origin запроса', async () => {

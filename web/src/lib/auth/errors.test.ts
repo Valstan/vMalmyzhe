@@ -28,3 +28,32 @@ describe('authErrorText — тексты отказов', () => {
     expect(authErrorText(null)).toBeNull()
   })
 })
+
+// Требования «логин — латиницей, пароль — от 8 знаков» — это правило
+// РЕГИСТРАЦИИ (esa/app/accounts.py::RegisterIn). При входе они не действуют:
+// сервис принимает и более короткий пароль (перенесённые со Сарафана
+// аккаунты), и логин короче трёх знаков. Называть их при отказе по входу —
+// неправда: человек читал бы про свои данные то, чего о них никто не
+// утверждал (промт КАРМАНА #544).
+describe('authErrorText — требования регистрации только для регистрации', () => {
+  it('при входе — без требований регистрации', () => {
+    const text = authErrorText('invalid_request', 'login')
+    expect(text).toContain('Проверьте логин и пароль')
+    expect(text).not.toContain('от 8 знаков')
+    expect(text).not.toContain('латиницей')
+  })
+
+  it('при регистрации — требования на месте', () => {
+    const text = authErrorText('invalid_request', 'register')
+    expect(text).toContain('от 8 знаков')
+    expect(text).toContain('латиницей')
+  })
+
+  it('режим по умолчанию — вход', () => {
+    expect(authErrorText('invalid_request')).toBe(authErrorText('invalid_request', 'login'))
+  })
+
+  it('остальные коды от режима не зависят', () => {
+    expect(authErrorText('login_taken', 'login')).toBe(authErrorText('login_taken', 'register'))
+  })
+})

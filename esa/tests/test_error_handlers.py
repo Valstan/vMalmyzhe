@@ -40,6 +40,31 @@ async def test_validation_error_detail_has_no_unserializable_values(client):
 
 
 @pytest.mark.asyncio
+async def test_validation_error_has_human_readable_message(client):
+    """Отказ по проверке тела — с текстом для человека, а не только списком.
+
+    Причина (промт КАРМАНА #544). Тело 422 — СПИСОК проверок в ``detail``, и
+    это закреплено контрактом (тест выше). Но список, положенный в текстовое
+    поле страницы входа, превращается в «[object Object]»: человек на
+    вход.вмалмыже.рф, введший при регистрации пароль короче 8 знаков, видел
+    не текст отказа, а мусор. Поэтому рядом со списком едет ``message`` —
+    человекочитаемая строка, а список остаётся на месте.
+    """
+    res = await client.post(
+        "/api/auth/register",
+        json={"login": "ab", "password": "short"},
+    )
+    assert res.status_code == 422, res.text
+    body = res.json()
+    # Контракт не сломан: detail — по-прежнему список проверок.
+    assert isinstance(body.get("detail"), list), body
+    # А вот текст для человека — строка.
+    message = body.get("message")
+    assert isinstance(message, str), body
+    assert message.strip(), body
+
+
+@pytest.mark.asyncio
 async def test_internal_api_malformed_body_gives_400(client):
     """Внутренний API по контракту отвечает 400, а не 422."""
     res = await client.post(
