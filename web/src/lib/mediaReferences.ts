@@ -1,6 +1,7 @@
 import type { Payload } from 'payload'
 
 import { contentMediaIds, postMediaIds, toMediaId } from './ingest'
+import { PAGE_SIZE, readAllPages } from './pagination'
 
 // Медиа, на которые ещё кто-то ссылается.
 //
@@ -30,27 +31,10 @@ import { contentMediaIds, postMediaIds, toMediaId } from './ingest'
 // Обе коллекции небольшие (посты — сотни, страницы — десятки), а операция
 // идёт только при замене картинок в посте, то есть редко.
 
-/** Сколько документов берём за раз. Обрезать выборку молча нельзя. */
-const PAGE_SIZE = 500
-
-/** Сколько страниц в выборке (страховка от бесконечного цикла). */
-const pagesOf = (res: { totalPages?: number }): number =>
-  typeof res.totalPages === 'number' && res.totalPages > 0 ? res.totalPages : 1
-
-// Чтение коллекции постранично: пока сервер отдаёт страницы, берём все.
-const readAll = async <T>(
-  fetchPage: (page: number) => Promise<{ docs: T[]; totalPages?: number }>,
-): Promise<T[]> => {
-  const docs: T[] = []
-  let page = 1
-  for (;;) {
-    const res = await fetchPage(page)
-    docs.push(...res.docs)
-    if (page >= pagesOf(res)) break
-    page += 1
-  }
-  return docs
-}
+// Постраничный сбор и размер страницы — одно место на проект
+// (lib/pagination.ts, промт КАРМАНА #911): правило «выборка берётся целиком,
+// молчаливого обрезания нет» было написано здесь копией и разъехалось с
+// копией в lib/machineFeeds.ts.
 
 type PostLike = { cover?: unknown; gallery?: unknown; content?: unknown }
 type PageLike = { heroImage?: unknown; content?: unknown }
@@ -77,7 +61,7 @@ export const collectReferencedMediaIds = async (
   // Посты: обложка, галерея и картинки в ТЕКСТЕ — одним правилом
   // (postMediaIds). Черновики тоже: несохранённая правка редактора — это
   // ссылка, и файл под её рукой удалять нельзя.
-  const posts = await readAll<PostLike>(async (page) => {
+  const posts = await readAllPages<PostLike>(async (page) => {
     const res = await payload.find({
       collection: 'posts',
       select: { cover: true, gallery: true, content: true },
@@ -95,7 +79,7 @@ export const collectReferencedMediaIds = async (
 
   // Баннеры: картинка баннера (внешний ключ — set null, то есть при удалении
   // файла ссылка молча уходит в null).
-  const banners = await readAll<BannerLike>(async (page) => {
+  const banners = await readAllPages<BannerLike>(async (page) => {
     const res = await payload.find({
       collection: 'banners',
       select: { image: true },
@@ -112,7 +96,7 @@ export const collectReferencedMediaIds = async (
 
   // Страницы: обложка и картинки в ТЕКСТЕ (в тексте внешнего ключа нет —
   // ссылка лежит в jsonb, и без проверки картинка исчезала молча).
-  const pages = await readAll<PageLike>(async (page) => {
+  const pages = await readAllPages<PageLike>(async (page) => {
     const res = await payload.find({
       collection: 'pages',
       select: { heroImage: true, content: true },

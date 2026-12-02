@@ -1,5 +1,7 @@
 import type { Payload } from 'payload'
 
+import { PAGE_SIZE, readAllPages } from './pagination'
+
 // Машинные каналы портала: RSS, llms.txt и карта сайта.
 //
 // Правило одно на все каналы: сбой чтения — НЕ «статей нет». Канал, которому
@@ -20,12 +22,10 @@ import type { Payload } from 'payload'
 /** Сколько свежих постов отдаёт лента (RSS и llms.txt — одинаково). */
 const FEED_POSTS_LIMIT = 50
 
-/** Сколько документов берём за раз при постраничном сборе. */
-const PAGE_SIZE = 500
-
-/** Сколько страниц в выборке (страховка от бесконечного цикла). */
-const pagesOf = (res: { totalPages?: number }): number =>
-  typeof res.totalPages === 'number' && res.totalPages > 0 ? res.totalPages : 1
+// Постраничный сбор и размер страницы — одно место на проект
+// (lib/pagination.ts, промт КАРМАНА #911): правило «выборка берётся целиком,
+// молчаливого обрезания нет» было написано здесь копией и разъехалось с
+// копией в lib/mediaReferences.ts.
 
 export type FeedPost = {
   title?: string | null
@@ -76,10 +76,8 @@ export const readFeedSections = async (payload: Payload): Promise<FeedSection[]>
  * #875). Раньше карта сайта брала `limit: 1000` с `pagination: false` — то
  * есть молча обрезалась на тысяче постов.
  */
-export const readAllPublished = async <T>(payload: Payload, collection: 'posts' | 'pages' | 'sections'): Promise<T[]> => {
-  const docs: T[] = []
-  let page = 1
-  for (;;) {
+export const readAllPublished = async <T>(payload: Payload, collection: 'posts' | 'pages' | 'sections'): Promise<T[]> =>
+  readAllPages<T>(async (page) => {
     const res = await payload.find({
       collection,
       where: collection === 'sections' ? undefined : { _status: { equals: 'published' } },
@@ -88,12 +86,8 @@ export const readAllPublished = async <T>(payload: Payload, collection: 'posts' 
       page,
       pagination: true,
     })
-    docs.push(...(res.docs as T[]))
-    if (page >= pagesOf(res)) break
-    page += 1
-  }
-  return docs
-}
+    return { docs: res.docs as T[], totalPages: res.totalPages }
+  })
 
 /**
  * Ответ «канал временно недоступен»: 503 и без кэша.

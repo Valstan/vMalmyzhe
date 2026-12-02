@@ -7,7 +7,7 @@
 
 from __future__ import annotations
 
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
@@ -465,6 +465,59 @@ async def test_logout_returns_to_client_origin(client, make_user, make_oauth_cli
     )
     assert resp.status_code == 302
     assert resp.headers["location"].startswith("https://client.example/bye")
+
+
+async def test_logout_returns_to_client_origin_for_idn_host(client, make_user, make_oauth_client):
+    """Возврат после выхода узнаёт кириллический хост клиента и его punycode-форму.
+
+    Причина (промт КАРМАНА #911). Домен зоны — кириллический, и клиент мог
+    зарегистрировать свой ``redirect_uri`` в кириллической форме
+    («https://вмалмыже.рф/api/auth/callback»). А ``post_logout_redirect_uri``
+    шлёт портал — и вообще любой клиент на WHATWG-URL: разбор адреса
+    канонизирует IDN-хост в punycode, то есть уходит
+    «https://xn--80adkdyec4j.xn--p1ai/».
+
+    Сравнение origin'ов «как есть» считало эти две формы РАЗНЫМИ хостами, и
+    возврат после выхода отклонялся: человек вместо своего сайта попадал на
+    страницу входа ЕСА (кнопка «Выйти из всех сервисов» молча деградировала).
+    Правило приведения хоста — одно на сервис (``app/hostnames.py::ascii_host``),
+    и origin'ы сравниваются по нему.
+    """
+    await make_user()
+    await make_oauth_client(
+        client_id="portal", redirect_uris=["https://вмалмыже.рф/api/auth/callback"]
+    )
+    await client.post("/api/auth/login", json={"login": "user1", "password": "secret-pass"})
+    resp = await client.get(
+        "/oidc/logout",
+        params={
+            "client_id": "portal",
+            "post_logout_redirect_uri": "https://xn--80adkdyec4j.xn--p1ai/",
+        },
+    )
+    assert resp.status_code == 302
+    assert resp.headers["location"].startswith("https://xn--80adkdyec4j.xn--p1ai/")
+
+
+async def test_logout_returns_to_client_origin_for_idn_host_in_cyrillic(client, make_user, make_oauth_client):
+    """Обратная форма: клиент зарегистрирован в punycode, возврат приходит кириллицей."""
+    await make_user()
+    await make_oauth_client(
+        client_id="portal",
+        redirect_uris=["https://xn--80adkdyec4j.xn--p1ai/api/auth/callback"],
+    )
+    await client.post("/api/auth/login", json={"login": "user1", "password": "secret-pass"})
+    resp = await client.get(
+        "/oidc/logout",
+        params={
+            "client_id": "portal",
+            "post_logout_redirect_uri": "https://вмалмыже.рф/",
+        },
+    )
+    assert resp.status_code == 302
+    # Заголовок Location отдаётся percent-encoded (кириллица в нём не ASCII) —
+    # сравниваем разобранный адрес, а не сырую строку.
+    assert unquote(resp.headers["location"]).startswith("https://вмалмыже.рф/")
 
 
 async def test_logout_rejects_foreign_post_logout_uri(client, make_user, make_oauth_client):

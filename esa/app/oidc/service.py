@@ -38,6 +38,7 @@ from ..config import (
     get_issuer,
     get_refresh_ttl_days,
 )
+from ..hostnames import ascii_host
 from ..models import OAuthAuthCode, OAuthClient, OAuthRefreshToken, RadarUser
 from .keys import get_kid, get_public_jwks, get_signing_key
 
@@ -674,6 +675,20 @@ def _origin(url: str) -> str:
     «:abc»), а адрес ``post_logout_redirect_uri`` приходит извне. Необработанное
     исключение уводило публичный ``/oidc/logout`` в 500 вместо штатного
     «адрес вне зоны клиента → страница входа».
+
+    ⚠️ Хост приводится к ASCII-форме по ПРАВИЛУ СЕРВИСА
+    (``app/hostnames.py::ascii_host``, промт КАРМАНА #911). Раньше здесь был
+    свой ``host.lower()`` — вторая копия правила, и она работала иначе:
+    ``urlsplit`` отдаёт кириллический хост КАК ЕСТЬ (в punycode он не
+    превращается), тогда как любой клиент на WHATWG-URL (портал, браузер)
+    канонизирует IDN-хост в punycode ДО отправки. То есть кириллический
+    ``redirect_uri`` клиента («https://вмалмыже.рф/…») и присланный при выходе
+    punycode-адрес («https://xn--80adkdyec4j.xn--p1ai/») — один и тот же хост,
+    а сравнение считало их разными: возврат после выхода отклонялся, и человек
+    вместо своего сайта попадал на страницу входа ЕСА.
+
+    Хост, который привести нельзя (IPv6, непригодная метка), берём как есть —
+    иначе origin стал бы пустым и право возврата сузилось бы.
     """
     from urllib.parse import urlsplit
 
@@ -686,7 +701,7 @@ def _origin(url: str) -> str:
         return ""
     if scheme not in ("https", "http") or not host:
         return ""
-    host = host.lower()
+    host = ascii_host(host) or host.lower()
     return f"{scheme}://{host}:{port}" if port else f"{scheme}://{host}"
 
 

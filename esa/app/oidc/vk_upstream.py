@@ -37,6 +37,7 @@ from urllib.parse import urlencode
 import httpx
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from ..accounts import find_user_by_email
 from ..auth import _secret  # секрет подписи — тот же, что у сессии
@@ -247,6 +248,19 @@ async def _backfill_email(session, row: RadarUser, email: Optional[str]) -> None
     audit.info("vk-login: email backfilled for sub=%s vk_id=%s", row.sub, row.vk_user_id)
 
 
+async def _find_by_vk_user_id(session, vk_id: int) -> Optional[RadarUser]:
+    """Аккаунт по VK-идентификатору (None — такого нет).
+
+    Одно место на сервис: поиск нужен и на входе, и при разборе гонки входа
+    (промт КАРМАНА #911) — правило «аккаунт по ``vk_user_id``» не должно
+    расходиться между двумя половинами одного сценария.
+    """
+    row: Optional[RadarUser] = (
+        await session.execute(select(RadarUser).where(RadarUser.vk_user_id == vk_id))
+    ).scalar_one_or_none()
+    return row
+
+
 async def find_or_create_user(session, vk_user: Dict[str, Any]) -> RadarUser:
     """vk_user_id → существующий (+ дозаполнение email); по verified-email →
     привязка; иначе новый."""
@@ -257,9 +271,7 @@ async def find_or_create_user(session, vk_user: Dict[str, Any]) -> RadarUser:
         or None
     )
 
-    row: Optional[RadarUser] = (
-        await session.execute(select(RadarUser).where(RadarUser.vk_user_id == vk_id))
-    ).scalar_one_or_none()
+    row = await _find_by_vk_user_id(session, vk_id)
     if row is not None:
         if not row.is_active:
             raise VkUpstreamError("Аккаунт деактивирован")
@@ -298,7 +310,53 @@ async def find_or_create_user(session, vk_user: Dict[str, Any]) -> RadarUser:
         display_name=name,
     )
     session.add(user)
-    await session.commit()
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Гонка входа (промт КАРМАНА #911). Поиск аккаунта по ``vk_user_id`` и
+        # запись нового ряда — две разные операции, и между ними есть окно: два
+        # входа по ВК одного человека (двойной клик по кнопке «Войти через ВК
+        # ID», две вкладки) оба проходят проверку «такого аккаунта нет», и
+        # второй падает на уникальном индексе ``uq_radar_users_vk_user_id``.
+        #
+        # Исключение никто не ловил, а маршрут ``/auth/vk/callback`` ловит
+        # только ``VkUpstreamError`` — то есть гонка давала 500 на ПУБЛИЧНОМ
+        # входе: человек, который только что правильно вошёл через ВК, получал
+        # «сервер сломался» вместо сессии. Тот же класс, что закрыт в промте
+        # КАРМАНА #554 для регистрации (см. ``accounts.register_user``).
+        #
+        # Разбор: спрашиваем у базы, кто теперь владеет этим ``vk_user_id``, и
+        # отдаём ЕГО аккаунт — это тот же человек, вход продолжается. Никого не
+        # нашли — отказ не наш (значит, упало другое ограничение), отдаём
+        # исключение как есть: чужую ошибку не маскируем.
+        await session.rollback()
+        winner = await _find_by_vk_user_id(session, vk_id)
+        if winner is not None:
+            audit.info(
+                "vk-login: гонка входа разрешена — вернули аккаунт, созданный параллельно "
+                "(vk_id=%s sub=%s)",
+                vk_id,
+                winner.sub,
+            )
+            await _backfill_email(session, winner, email)
+            return winner
+        # Адрес мог занять параллельный вход ДРУГОГО человека: адрес уникален
+        # по ``lower(email)`` (``uq_radar_users_email_lower``). Вход важнее
+        # claim'а — аккаунт создаём без адреса, след в журнале (та же логика,
+        # что в ветке «адрес занят рядом, который связать нельзя»).
+        if email:
+            taken = await find_user_by_email(session, email)
+            if taken is not None:
+                audit.warning(
+                    "vk-login: адрес занят параллельным входом (id=%s) — аккаунт без адреса",
+                    taken.id,
+                )
+                user.email = None
+                user.email_verified = False
+                session.add(user)
+                await session.commit()
+                return user
+        raise
     audit.info("vk-login: created account sub=%s for vk_id=%s", user.sub, vk_id)
     return user
 
