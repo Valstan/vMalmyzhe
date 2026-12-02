@@ -20,7 +20,7 @@ from fastapi.templating import Jinja2Templates
 
 from ..config import get_default_landing, get_invite_code, get_static_version
 from ..oidc.branding import resolve_brand
-from ..oidc.vk_upstream import safe_next
+from ..return_target import safe_next
 from ..services_catalog import get_services
 
 logger = logging.getLogger(__name__)

@@ -46,6 +46,7 @@ from ..db import session_scope
 from ..oidc import service
 from ..oidc.keys import get_public_jwks
 from ..oidc.service import OidcError
+from ..return_target import absolutize_next, safe_next
 from ._limits import enforce_ip_rate
 
 logger = logging.getLogger(__name__)
@@ -314,7 +315,7 @@ async def vk_login(request: Request, next: str = "/"):  # noqa: A002 - query nam
     enforce_ip_rate(request, "vk-login")
     from ..oidc import vk_upstream
 
-    next_target = vk_upstream.absolutize_next(next, request.url.hostname)
+    next_target = absolutize_next(next, request.url.hostname)
 
     try:
         url, blob = vk_upstream.build_vk_authorize(next_target)
@@ -374,7 +375,7 @@ async def vk_callback(
         vk_user = await vk_upstream.fetch_vk_user(tokens["access_token"])
         async with session_scope() as session:
             user = await vk_upstream.find_or_create_user(session, vk_user)
-            resp = RedirectResponse(vk_upstream.safe_next(saved.get("next")), status_code=302)
+            resp = RedirectResponse(safe_next(saved.get("next")), status_code=302)
             set_session_cookie(resp, user)
     except vk_upstream.VkUpstreamError as e:
         return _fail(str(e))
