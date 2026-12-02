@@ -2,6 +2,7 @@ import type { MetadataRoute } from 'next'
 
 import { getPayload } from 'payload'
 
+import { readAllPublished } from '../lib/machineFeeds'
 import { SITE_URL } from '../lib/site'
 import config from '../payload.config'
 
@@ -17,22 +18,7 @@ export const dynamic = 'force-dynamic'
 // «https://<домен>/sitemap.xml», а сам sitemap собирал адреса от
 // NEXT_PUBLIC_SERVER_URL с запасным «http://localhost:3004» (промт КАРМАНА #422).
 
-type Coll = 'pages' | 'posts'
 type Doc = { slug?: string | null; updatedAt?: string | null }
-
-// Сколько документов берём за раз. Сбор идёт ПОСТРАНИЧНО: молчаливого
-// обрезания быть не должно (промт КАРМАНА #875).
-//
-// Причина. Сбор брала `limit: 1000` с `pagination: false` — то есть молча
-// обрезалась на тысяче постов: всё, что дальше, выпадало из карты сайта, и
-// старые новости теряли адрес у робота. Молчаливого обрезания здесь быть не
-// должно: карта сайта — это список всех опубликованных адресов.
-const PAGE_SIZE = 500
-
-// Сколько страниц в выборке (страховка от бесконечного цикла: если сервер
-// вернул неожиданный ответ, берём одну страницу и выходим).
-const pagesOf = (res: { totalPages?: number }): number =>
-  typeof res.totalPages === 'number' && res.totalPages > 0 ? res.totalPages : 1
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const entries: MetadataRoute.Sitemap = [
@@ -40,69 +26,42 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${SITE_URL}/news`, changeFrequency: 'daily', priority: 0.8 },
   ]
 
-  let payload: Awaited<ReturnType<typeof getPayload>>
   try {
-    payload = await getPayload({ config })
-  } catch (e) {
-    console.error('[sitemap] getPayload failed:', e)
-    return entries
-  }
+    const payload = await getPayload({ config })
 
-  const collect = async (collection: Coll, prefix: string) => {
-    try {
-      let page = 1
-      for (;;) {
-        const res = await payload.find({
-          collection,
-          where: { _status: { equals: 'published' } },
-          depth: 0,
-          limit: PAGE_SIZE,
-          page,
-          pagination: true,
-        })
-        for (const doc of res.docs as Doc[]) {
-          if (!doc.slug) continue
-          entries.push({
-            url: `${SITE_URL}${prefix}/${encodeURIComponent(doc.slug)}`,
-            lastModified: doc.updatedAt ? new Date(doc.updatedAt) : undefined,
-            changeFrequency: 'weekly',
-          })
-        }
-        if (page >= pagesOf(res)) break
-        page += 1
-      }
-    } catch (e) {
-      console.error(`[sitemap] ${collection} query failed:`, e)
-    }
-  }
-
-  await collect('pages', '/pages')
-  await collect('posts', '/news')
-
-  // Рубрики (без версий/_status — фильтр не нужен).
-  try {
-    let page = 1
-    for (;;) {
-      const res = await payload.find({
-        collection: 'sections',
-        depth: 0,
-        limit: PAGE_SIZE,
-        page,
-        pagination: true,
-      })
-      for (const doc of res.docs as Doc[]) {
+    for (const [collection, prefix] of [
+      ['pages', '/pages'],
+      ['posts', '/news'],
+    ] as const) {
+      const docs = await readAllPublished<Doc>(payload, collection)
+      for (const doc of docs) {
         if (!doc.slug) continue
         entries.push({
-          url: `${SITE_URL}/news/section/${encodeURIComponent(doc.slug)}`,
-          changeFrequency: 'daily',
-          priority: 0.7,
+          url: `${SITE_URL}${prefix}/${encodeURIComponent(doc.slug)}`,
+          lastModified: doc.updatedAt ? new Date(doc.updatedAt) : undefined,
+          changeFrequency: 'weekly',
         })
       }
-      if (page >= pagesOf(res)) break
-      page += 1
+    }
+
+    // Рубрики (без версий/_status — фильтр не нужен).
+    const sections = await readAllPublished<Doc>(payload, 'sections')
+    for (const doc of sections) {
+      if (!doc.slug) continue
+      entries.push({
+        url: `${SITE_URL}/news/section/${encodeURIComponent(doc.slug)}`,
+        changeFrequency: 'daily',
+        priority: 0.7,
+      })
     }
   } catch (e) {
-    console.error('[sitemap] sections query failed:', e)
+    // Сбой чтения — НЕ «карта из трёх адресов». Раньше ошибка базы глоталась, и
+    // робот получал 200 с обрезанной картой: для него это «этих адресов у
+    // сайта нет», и старые новости выпадали из индекса. Теперь ошибка
+    // пробрасывается (Next ответит 500, робот придёт позже), и в журнале
+    // видно, ЧТО случилось (промт КАРМАНА #895).
+    console.error('[sitemap] чтение не удалось:', e)
+    throw e
   }
 
   return entries

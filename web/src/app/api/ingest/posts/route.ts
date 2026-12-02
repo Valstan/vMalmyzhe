@@ -1,4 +1,4 @@
-import { getPayload, type Payload, type Where } from 'payload'
+import { getPayload } from 'payload'
 import { NextResponse } from 'next/server'
 import config from '../../../../payload.config'
 import {
@@ -15,9 +15,9 @@ import {
   secretMatches,
   selectStaleMediaIds,
   titleFromText,
-  toMediaId,
   type IncomingVideo,
 } from '../../../../lib/ingest'
+import { collectReferencedMediaIds } from '../../../../lib/mediaReferences'
 
 // Ingest-эндпойнт контент-конвейера (M0, news-portal-concept §3).
 // Сарафан (шлюз #062) присылает пост из ВК «Малмыж-Инфо» POST'ом; сайт в ВК
@@ -85,67 +85,7 @@ const isAuthorized = (request: Request): boolean => {
 
 // Медиа, на которые ещё кто-то ссылается: пост (обложка, галерея и картинки
 // в ТЕКСТЕ), баннер (картинка), страница (картинка и картинки в ТЕКСТЕ).
-// Проверка обязательна: внешние ключи на media — `set null` (обложка, баннер,
-// страница) и `cascade` (галерея), то есть удаление файла, который ещё
-// где-то нужен, МОЛЧА убрал бы картинку с чужого места — без единой ошибки.
-// А на картинку в ТЕКСТЕ внешнего ключа нет вовсе (ссылка лежит в jsonb), там
-// исчезновение выглядит ещё тише: узел остаётся, а картинки нет.
-// Промт КАРМАНА #875.
-const findReferencedMediaIds = async (
-  payload: Payload,
-  ids: number[],
-): Promise<Set<number>> => {
-  const referenced = new Set<number>()
-  if (!ids.length) return referenced
-
-  const postRefs: Where[] = []
-  for (const id of ids) {
-    postRefs.push({ cover: { equals: id } })
-    postRefs.push({ gallery: { equals: id } })
-  }
-  const posts = await payload.find({
-    collection: 'posts',
-    where: { or: postRefs },
-    draft: true,
-    limit: 100,
-    pagination: false,
-  })
-  for (const post of posts.docs) {
-    for (const id of postMediaIds(post)) referenced.add(id)
-  }
-
-  const banners = await payload.find({
-    collection: 'banners',
-    where: { or: ids.map((id) => ({ image: { equals: id } })) },
-    limit: 100,
-    pagination: false,
-  })
-  for (const banner of banners.docs) {
-    const id = toMediaId(banner.image)
-    if (id !== undefined) referenced.add(id)
-  }
-
-  const pages = await payload.find({
-    collection: 'pages',
-    where: { or: ids.map((id) => ({ heroImage: { equals: id } })) },
-    // У страниц есть черновики: картинка может быть поставлена в несохранённой
-    // правке. Без draft её не видно — и файл удалился бы под руку редактора.
-    draft: true,
-    limit: 100,
-    pagination: false,
-  })
-  for (const page of pages.docs) {
-    const id = toMediaId(page.heroImage)
-    if (id !== undefined) referenced.add(id)
-    // Картинки в ТЕКСТЕ страницы — те же картинки страницы (правило «список
-    // картинок поста — целое», промт КАРМАНА #875): ссылка на них лежит в
-    // jsonb, внешнего ключа нет, поэтому удаление файла не гасило узел —
-    // картинка исчезала со страницы молча.
-    for (const mediaId of contentMediaIds(page.content)) referenced.add(mediaId)
-  }
-
-  return referenced
-}
+// Правило живёт в одном месте — lib/mediaReferences.ts (промт КАРМАНА #895).
 
 export async function POST(request: Request): Promise<NextResponse> {
   if (!process.env.GATEWAY_KEY_VMALMYZHE) {
@@ -394,7 +334,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       const newMediaIds = [...new Set([...mediaIds, ...keptTextMediaIds])]
       const stale = selectStaleMediaIds(oldMediaIds, newMediaIds)
       if (stale.length) {
-        const referenced = await findReferencedMediaIds(payload, stale)
+        const referenced = await collectReferencedMediaIds(payload, stale)
         for (const id of stale) {
           if (referenced.has(id)) continue
           try {
