@@ -1,6 +1,6 @@
 import type { Metadata } from 'next'
 
-import { getSectionBySlug } from '../../../../../lib/portal'
+import { getSectionMeta } from '../../../../../lib/portal'
 import { decodeSlugParam } from '../../../../../lib/slugParam'
 import { NewsView } from '../../../_views/NewsView'
 
@@ -21,7 +21,9 @@ export async function generateMetadata({ params }: Args): Promise<Metadata> {
   // иначе рубрика с кириллическим slug не находилась и метаданных не было.
   const decoded = decodeSlugParam(slug)
   if (!decoded) return {}
-  const section = await getSectionBySlug(decoded)
+  // Рубрика для метаданных: сбой чтения — пустые метаданные, а не падение
+  // страницы (тело страницы при сбое пробрасывает ошибку — см. NewsView).
+  const section = await getSectionMeta(decoded)
   if (!section) return {}
   return {
     title: section.title,

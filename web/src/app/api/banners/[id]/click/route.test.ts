@@ -63,13 +63,32 @@ describe('GET /api/banners/[id]/click', () => {
   })
 
   it('несуществующий баннер — 404', async () => {
-    findByID.mockRejectedValue(new Error('not found'))
+    // Payload на отсутствующий документ бросает NotFound (status 404) —
+    // см. payload/dist/collections/operations/findByID.js.
+    findByID.mockRejectedValue(Object.assign(new Error('Not Found'), { status: 404 }))
 
     const res = await GET(new Request('https://portal.example/api/banners/9/click'), {
       params: Promise.resolve({ id: '9' }),
     })
 
     expect(res.status).toBe(404)
+  })
+
+  it('сбой чтения — 500 и строка в журнале, а не «баннер не найден»', async () => {
+    // Причина (промт КАРМАНА #725): внешний catch ловил ЛЮБУЮ ошибку и молча
+    // отдавал 404 «not found» — без строки в журнале. То есть падение БД
+    // (или дрейф схемы) было неотличимо от «баннера нет»: счётчик не рос, и
+    // узнать о поломке можно было только глазами владельца. Ровно тот класс,
+    // что в проекте уже описан в lib/withRetry.ts::degraded.
+    findByID.mockRejectedValue(new Error('ECONNREFUSED 127.0.0.1:5432'))
+
+    const res = await GET(new Request('https://portal.example/api/banners/9/click'), {
+      params: Promise.resolve({ id: '9' }),
+    })
+
+    expect(res.status).toBe(500)
+    expect(logger.error).toHaveBeenCalled()
+    expect(update).not.toHaveBeenCalled()
   })
 
   it('неканоничный id — 404, и счётчик не накручивается', async () => {

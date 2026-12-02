@@ -5,6 +5,7 @@ import { esaLogin, esaRegister } from '../../../../lib/auth/esaInternal'
 import type { EsaSessionCookie } from '../../../../lib/auth/esaInternal'
 import { sanitizeNextPath } from '../../../../lib/auth/nextPath'
 import { sessionFromEsaUser } from '../../../../lib/auth/session'
+import { siteBaseUrl } from '../../../../lib/site'
 import { setPortalSessionCookie } from '../_shared'
 
 // POST /api/auth/password — вход посетителя по логину и паролю, и регистрация.
@@ -43,11 +44,13 @@ const setEsaSessionCookie = (res: NextResponse, session: EsaSessionCookie): void
 }
 
 export const POST = async (req: NextRequest): Promise<Response> => {
-  // Адрес для редиректов. NEXT_PUBLIC_SERVER_URL — канонический боевой домен;
-  // без него берём origin самого запроса. Прежний фолбэк ('/') был НЕ валидной
-  // базой URL: `new URL(path, '/')` бросает, и отказ входа (неверный пароль,
-  // лимит) отдавал 500 вместо редиректа на страницу входа.
-  const serverUrl = process.env.NEXT_PUBLIC_SERVER_URL || req.nextUrl.origin
+  // Адрес для редиректов — по общему правилу базового URL (lib/site.ts):
+  // NEXT_PUBLIC_SERVER_URL, иначе origin самого запроса. Прежний фолбэк ('/')
+  // был НЕ валидной базой URL: `new URL(path, '/')` бросает, и отказ входа
+  // (неверный пароль, лимит) отдавал 500 вместо редиректа на страницу входа.
+  // Правило было написано здесь копией и ещё в двух маршрутах входа
+  // (промт КАРМАНА #725).
+  const serverUrl = siteBaseUrl(req.nextUrl.origin)
 
   const form = await req.formData()
   const mode = form.get('mode') === 'register' ? 'register' : 'login'

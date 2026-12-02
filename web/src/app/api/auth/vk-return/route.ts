@@ -4,6 +4,7 @@ import { NextResponse } from 'next/server'
 import { esaMe, esaSessionCookieName } from '../../../../lib/auth/esaInternal'
 import { sanitizeNextPath } from '../../../../lib/auth/nextPath'
 import { sessionFromEsaUser } from '../../../../lib/auth/session'
+import { siteBaseUrl } from '../../../../lib/site'
 import { setPortalSessionCookie } from '../_shared'
 
 // GET /api/auth/vk-return — возврат из ВК-входа на портал.
@@ -19,11 +20,12 @@ import { setPortalSessionCookie } from '../_shared'
 export const dynamic = 'force-dynamic'
 
 export const GET = async (req: NextRequest): Promise<Response> => {
-  // Адрес для редиректов: NEXT_PUBLIC_SERVER_URL — канонический боевой домен,
-  // без него — origin самого запроса. Прежний фолбэк ('/') был НЕ валидной
-  // базой URL: `new URL(path, '/')` бросает, и отказ (нет сессии ЕСА) отдавал
-  // 500 вместо редиректа на страницу входа.
-  const serverUrl = process.env.NEXT_PUBLIC_SERVER_URL || req.nextUrl.origin
+  // Адрес для редиректов — по общему правилу базового URL (lib/site.ts):
+  // NEXT_PUBLIC_SERVER_URL, иначе origin самого запроса. Прежний фолбэк ('/')
+  // был НЕ валидной базой URL: `new URL(path, '/')` бросает, и отказ (нет
+  // сессии ЕСА) отдавал 500 вместо редиректа на страницу входа. Правило было
+  // написано здесь копией и ещё в двух маршрутах входа (промт КАРМАНА #725).
+  const serverUrl = siteBaseUrl(req.nextUrl.origin)
 
   const token = req.cookies.get(esaSessionCookieName())?.value
   if (!token) {

@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import logging
+from typing import Optional
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -24,6 +25,24 @@ from starlette.requests import Request
 from .auth import session_cookie_name, session_fragment, verify_session_token
 
 logger = logging.getLogger(__name__)
+
+
+def _int_or_none(raw) -> Optional[int]:
+    """Целое из значения или ``None`` — «не число» значит «не знаем».
+
+    Причина (промт КАРМАНА #725). Правило разбора одно на оба поля токена:
+    ``uid`` читался с защитой (``try/except``), а ``iat`` — нет, и нечисловой
+    ``iat`` бросал ``ValueError`` ПРЯМО В МИДДЛВАРЕ. То есть 500 на КАЖДЫЙ
+    запрос этого человека — включая страницу входа, — то есть он не мог войти
+    вообще. ``iat`` — поле payload'а сессионного токена, а не число, которое
+    мы вычислили: формат поля менялся (старые cookie без ``iat`` — штатная
+    история), и «не знаем» должно означать «время входа не заявляем», а не
+    «сервис упал».
+    """
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 async def _load_user(uid: int):
@@ -55,10 +74,7 @@ class SessionMiddleware(BaseHTTPMiddleware):
         if token:
             payload = verify_session_token(token)
             if payload:
-                try:
-                    uid = int(payload.get("uid", 0))
-                except (TypeError, ValueError):
-                    uid = 0
+                uid = _int_or_none(payload.get("uid", 0)) or 0
                 if uid:
                     try:
                         user = await _load_user(uid)
@@ -71,7 +87,8 @@ class SessionMiddleware(BaseHTTPMiddleware):
                         # без пароля) — fragment считаем от пустой строки.
                         if payload.get("pf") == session_fragment(user):
                             request.state.user = user
-                            iat = payload.get("iat")
-                            request.state.session_iat = int(iat) if iat else None
+                            # Время входа — из токена; мусор в поле = «не знаем»
+                            # (время входа не заявляется), а не падение.
+                            request.state.session_iat = _int_or_none(payload.get("iat"))
 
         return await call_next(request)

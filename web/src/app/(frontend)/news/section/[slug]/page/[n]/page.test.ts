@@ -15,6 +15,7 @@ const { notFound } = vi.hoisted(() => ({
 vi.mock('next/navigation', () => ({ notFound }))
 vi.mock('../../../../../../../lib/portal', () => ({
   getSectionBySlug: vi.fn(async () => ({ id: 1, slug: 'novosti', title: 'Новости' })),
+  getSectionMeta: vi.fn(async () => ({ id: 1, slug: 'novosti', title: 'Новости' })),
 }))
 vi.mock('../../../../../_views/NewsView', () => ({
   NewsView: () => null,

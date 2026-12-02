@@ -10,6 +10,7 @@ import {
   sealSession,
 } from '../../../lib/auth/session'
 import { ensureSecret } from '../../../lib/secretsVault'
+import { siteBaseUrl } from '../../../lib/site'
 
 // Общее для маршрутов /api/auth/*: конфиг ЕСА + секрет подписи cookie.
 // Нет секрета ЕСА → вход выключен, маршрутов «нет» (404): портал живёт без входа.
@@ -27,7 +28,11 @@ export const authEnv = async (fallbackOrigin: string): Promise<AuthEnv | null> =
   const cfg = getEsaConfig()
   const secret = process.env.PAYLOAD_SECRET
   if (!cfg || !secret) return null
-  return { cfg, secret, serverUrl: process.env.NEXT_PUBLIC_SERVER_URL || fallbackOrigin }
+  // База редиректов — по общему правилу базового URL (lib/site.ts): с
+  // env-переменной берётся она, без неё — origin текущего запроса. Прежде
+  // здесь была копия этого правила, и такие же копии жили ещё в двух
+  // маршрутах входа (промт КАРМАНА #725).
+  return { cfg, secret, serverUrl: siteBaseUrl(fallbackOrigin) }
 }
 
 export const isSecure = (env: AuthEnv): boolean => env.cfg.redirectUri.startsWith('https://')
