@@ -390,4 +390,103 @@ describe('POST /api/ingest/posts', () => {
     expect(json.published).toBe(false)
     expect(json.warnings.join()).toContain('publish ignored')
   })
+
+  it('файл, на который ссылается только ТЕКСТ чужого поста, не удаляется', async () => {
+    // Причина (промт КАРМАНА #875). Правило «список картинок поста — целое»
+    // (#492, #526) живёт в плане доставки, но на стороне ОСВОБОЖДЕНИЯ применялась
+    // только его часть: проверка «на файл ещё кто-то ссылается» смотрела на
+    // обложку и галерею, а картинки в ТЕКСТЕ поста — нет. Ссылка на картинку в
+    // тексте лежит прямо в jsonb (внешнего ключа на неё нет — проверено по схеме
+    // БД), поэтому удаление файла не гасило узел: картинка просто исчезала со
+    // страницы, молча и без единой ошибки.
+    byVkPostId = [
+      {
+        id: 5,
+        _status: 'draft',
+        date: '2026-11-20T08:00:00.000Z',
+        section: { id: 2 },
+        cover: { id: 13 },
+        gallery: [],
+        source: { vkPostId: '-1_2' },
+      },
+    ]
+    // Чужой пост: картинка 13 — только в ТЕКСТЕ, в обложке и галерее её нет.
+    referencing = [
+      {
+        id: 9,
+        cover: null,
+        gallery: [],
+        content: {
+          root: {
+            type: 'root',
+            children: [{ type: 'upload', relationTo: 'media', value: 13 }],
+          },
+        },
+      },
+    ]
+
+    await deliver({ ...validPost, images: ['https://cdn.test/a.jpg'] })
+
+    const deletedIds = remove.mock.calls.map(([args]) => (args as { id: number }).id)
+    expect(deletedIds).not.toContain(13)
+  })
+
+  it('прежняя картинка, оставшаяся только в тексте, освобождается при полной доставке', async () => {
+    // Причина (промт КАРМАНА #875). Список «что освобождаем» брался тоже не
+    // полностью: только обложка + галерея. Картинка, которую редактор оставил
+    // только в тексте поста, при полной доставке выпадала из текста — а её файл
+    // оставался в коллекции навсегда (на проде копились осиротевшие файлы).
+    byVkPostId = [
+      {
+        id: 5,
+        _status: 'draft',
+        date: '2026-11-20T08:00:00.000Z',
+        section: { id: 2 },
+        cover: { id: 11 },
+        gallery: [{ id: 12 }],
+        content: {
+          root: {
+            type: 'root',
+            children: [{ type: 'upload', relationTo: 'media', value: 13 }],
+          },
+        },
+        source: { vkPostId: '-1_2' },
+      },
+    ]
+    referencing = []
+
+    await deliver({ ...validPost, images: ['https://cdn.test/a.jpg'] })
+
+    const deletedIds = remove.mock.calls.map(([args]) => (args as { id: number }).id)
+    expect(deletedIds).toContain(13)
+  })
+
+  it('картинка, оставшаяся в непересобранном тексте, не освобождается', async () => {
+    // Пост без текста и без видео пересобирать нечего — текст остаётся прежним,
+    // а значит, остаются и картинки в нём. Освобождать их нельзя: они ещё
+    // показываются (промт КАРМАНА #875).
+    byVkPostId = [
+      {
+        id: 5,
+        _status: 'draft',
+        date: '2026-11-20T08:00:00.000Z',
+        section: { id: 2 },
+        cover: { id: 11 },
+        gallery: [],
+        content: {
+          root: {
+            type: 'root',
+            children: [{ type: 'upload', relationTo: 'media', value: 13 }],
+          },
+        },
+        source: { vkPostId: '-1_2' },
+      },
+    ]
+    referencing = []
+
+    await deliver({ vkPostId: '-1_2', sourceUrl: 'https://vk.com/wall-1_2', images: [] })
+
+    const deletedIds = remove.mock.calls.map(([args]) => (args as { id: number }).id)
+    expect(deletedIds).not.toContain(13)
+  })
 })

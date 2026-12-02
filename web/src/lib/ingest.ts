@@ -306,7 +306,7 @@ export const toMediaId = (value: unknown): number | undefined => {
   return undefined
 }
 
-// Медиа поста: обложка + галерея.
+// Медиа поста: обложка + галерея + картинки в ТЕКСТЕ.
 //
 // ⚠️ Обложка входит и в галерею (так её пишет buildPostData), поэтому без
 // защиты от повторов она считалась ДВАжды: и как обложка, и как элемент
@@ -316,7 +316,25 @@ export const toMediaId = (value: unknown): number | undefined => {
 //   * проверка ссылок считала один и тот же файл два раза.
 //
 // Повтор — не два разных файла, а один: убираем.
-export const postMediaIds = (post: { cover?: unknown; gallery?: unknown }): number[] => {
+//
+// ⚠️ Картинки в ТЕКСТЕ — часть того же списка (промт КАРМАНА #875). Правило
+// «список картинок поста — целое» (#492) применялось на стороне плана
+// доставки, а на стороне ОСВОБОЖДЕНИЯ и ПРОВЕРКИ ССЫЛОК — только его часть
+// (обложка + галерея). Из-за этого:
+//
+//   * файл, на который ссылается ТОЛЬКО текст поста, считался свободным и
+//     удалялся — а ссылка на картинку в тексте лежит прямо в jsonb (внешнего
+//     ключа на неё нет), то есть картинка в тексте исчезала молча, без ошибки;
+//   * прежняя картинка, оставшаяся только в тексте, выпадала из списка на
+//     освобождение — и её файл оставался в коллекции навсегда.
+//
+// Теперь список полный — и берётся он ОДНИМ местом (эта функция) в обоих
+// местах.
+export const postMediaIds = (post: {
+  cover?: unknown
+  gallery?: unknown
+  content?: unknown
+}): number[] => {
   const ids: number[] = []
   const push = (id: number | undefined): void => {
     if (id !== undefined && !ids.includes(id)) ids.push(id)
@@ -326,6 +344,7 @@ export const postMediaIds = (post: { cover?: unknown; gallery?: unknown }): numb
   for (const item of gallery) {
     push(toMediaId(item))
   }
+  for (const id of contentMediaIds(post.content)) push(id)
   return ids
 }
 

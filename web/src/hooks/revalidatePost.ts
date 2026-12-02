@@ -1,28 +1,23 @@
 import type { CollectionAfterChangeHook, CollectionAfterDeleteHook } from 'payload'
 
 import type { Post } from '../payload-types'
+import { FEED_PATHS } from './feedPaths'
 import { safeRevalidatePath } from '../lib/safeRevalidate'
 
 // On-demand ISR для новостей: лента /news, её страницы пагинации, страницы
 // рубрик, страница самой новости и главная (показывает последние новости).
 //
-// ⚠️ Список адресов — полный (промт КАРМАНА #789). Прежде сбрасывались только
-// `/news`, `/news/[slug]` и `/`. Но лента живёт по пяти адресам: `/news`,
-// `/news/page/[n]`, `/news/section/[slug]`, `/news/section/[slug]/page/[n]` и
-// сама новость `/news/[slug]`. Три из них не сбрасывались НИКОГДА: новая новость
-// появлялась на первой странице сразу, а на второй и на странице рубрики —
-// только после истечения `revalidate = 60`. То есть портал показывал разное
-// содержимое по разным адресам одной и той же ленты.
+// ⚠️ Список адресов — ОДНО место (hooks/feedPaths.ts). Прежде он был написан
+// дважды: здесь и в hooks/revalidatePortal.ts — копия копии, поля в поле. Тогда
+// (промт КАРМАНА #789) адреса перечислили явно, но перечислили в двух местах:
+// правка в одной копии не доезжала в другую, то есть новый адрес ленты можно
+// было забыть сбросить (и портал показывал разное содержимое по разным
+// адресам одной ленты). Теперь список один, а сканер копий следит за ним.
 const revalidatePostPaths = (payload: { logger: { info: (m: string) => void } }) => {
   payload.logger.info(
     '[revalidate] posts → /news, /news/[slug], /news/page/[n], /news/section/[slug], /',
   )
-  safeRevalidatePath('/news', 'page')
-  safeRevalidatePath('/news/[slug]', 'page')
-  safeRevalidatePath('/news/page/[n]', 'page')
-  safeRevalidatePath('/news/section/[slug]', 'page')
-  safeRevalidatePath('/news/section/[slug]/page/[n]', 'page')
-  safeRevalidatePath('/', 'page')
+  for (const path of FEED_PATHS) safeRevalidatePath(path, 'page')
 }
 
 export const revalidatePost: CollectionAfterChangeHook<Post> = ({

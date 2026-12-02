@@ -20,6 +20,20 @@ export const dynamic = 'force-dynamic'
 type Coll = 'pages' | 'posts'
 type Doc = { slug?: string | null; updatedAt?: string | null }
 
+// Сколько документов берём за раз. Сбор идёт ПОСТРАНИЧНО: молчаливого
+// обрезания быть не должно (промт КАРМАНА #875).
+//
+// Причина. Сбор брала `limit: 1000` с `pagination: false` — то есть молча
+// обрезалась на тысяче постов: всё, что дальше, выпадало из карты сайта, и
+// старые новости теряли адрес у робота. Молчаливого обрезания здесь быть не
+// должно: карта сайта — это список всех опубликованных адресов.
+const PAGE_SIZE = 500
+
+// Сколько страниц в выборке (страховка от бесконечного цикла: если сервер
+// вернул неожиданный ответ, берём одну страницу и выходим).
+const pagesOf = (res: { totalPages?: number }): number =>
+  typeof res.totalPages === 'number' && res.totalPages > 0 ? res.totalPages : 1
+
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   const entries: MetadataRoute.Sitemap = [
     { url: `${SITE_URL}/`, changeFrequency: 'daily', priority: 1 },
@@ -36,20 +50,26 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   const collect = async (collection: Coll, prefix: string) => {
     try {
-      const res = await payload.find({
-        collection,
-        where: { _status: { equals: 'published' } },
-        depth: 0,
-        limit: 1000,
-        pagination: false,
-      })
-      for (const doc of res.docs as Doc[]) {
-        if (!doc.slug) continue
-        entries.push({
-          url: `${SITE_URL}${prefix}/${encodeURIComponent(doc.slug)}`,
-          lastModified: doc.updatedAt ? new Date(doc.updatedAt) : undefined,
-          changeFrequency: 'weekly',
+      let page = 1
+      for (;;) {
+        const res = await payload.find({
+          collection,
+          where: { _status: { equals: 'published' } },
+          depth: 0,
+          limit: PAGE_SIZE,
+          page,
+          pagination: true,
         })
+        for (const doc of res.docs as Doc[]) {
+          if (!doc.slug) continue
+          entries.push({
+            url: `${SITE_URL}${prefix}/${encodeURIComponent(doc.slug)}`,
+            lastModified: doc.updatedAt ? new Date(doc.updatedAt) : undefined,
+            changeFrequency: 'weekly',
+          })
+        }
+        if (page >= pagesOf(res)) break
+        page += 1
       }
     } catch (e) {
       console.error(`[sitemap] ${collection} query failed:`, e)
@@ -61,14 +81,25 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
 
   // Рубрики (без версий/_status — фильтр не нужен).
   try {
-    const res = await payload.find({ collection: 'sections', depth: 0, limit: 100, pagination: false })
-    for (const doc of res.docs as Doc[]) {
-      if (!doc.slug) continue
-      entries.push({
-        url: `${SITE_URL}/news/section/${encodeURIComponent(doc.slug)}`,
-        changeFrequency: 'daily',
-        priority: 0.7,
+    let page = 1
+    for (;;) {
+      const res = await payload.find({
+        collection: 'sections',
+        depth: 0,
+        limit: PAGE_SIZE,
+        page,
+        pagination: true,
       })
+      for (const doc of res.docs as Doc[]) {
+        if (!doc.slug) continue
+        entries.push({
+          url: `${SITE_URL}/news/section/${encodeURIComponent(doc.slug)}`,
+          changeFrequency: 'daily',
+          priority: 0.7,
+        })
+      }
+      if (page >= pagesOf(res)) break
+      page += 1
     }
   } catch (e) {
     console.error('[sitemap] sections query failed:', e)
