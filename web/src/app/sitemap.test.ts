@@ -9,7 +9,12 @@ import { describe, expect, it, vi } from 'vitest'
 // sitemap.xml — адреса другого сайта (в проде — с портом localhost).
 
 const { find } = vi.hoisted(() => ({
-  find: vi.fn(async () => ({ docs: [] })),
+  find: vi.fn(
+    async (_args?: {
+      collection?: string
+      page?: number
+    }): Promise<{ docs: unknown[]; totalPages?: number }> => ({ docs: [] }),
+  ),
 }))
 
 vi.mock('payload', () => ({
@@ -32,5 +37,37 @@ describe('sitemap: базовый URL — тот же, что у robots.txt', ()
     for (const entry of entries) {
       expect(entry.url.startsWith(`${SITE_URL}/`)).toBe(true)
     }
+  })
+})
+
+// Полнота карты сайта (промт КАРМАНА #875).
+//
+// Причина. Сборка брала `limit: 1000` с `pagination: false` — то есть молча
+// обрезалась на тысяче постов: всё, что дальше, выпадало из карты сайта, и
+// старые новости теряли адрес у робота (а с ними — индексацию). Молчаливого
+// обрезания здесь быть не должно: карта сайта — это список всех опубликованных
+// адресов.
+describe('sitemap: карта не обрезается молча', () => {
+  it('собираются ВСЕ опубликованные посты, а не первые 1000', async () => {
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', undefined)
+    vi.resetModules()
+
+    const PAGES = 3
+    find.mockImplementation(async (args?: { collection?: string; page?: number }) => {
+      const collection = args?.collection
+      const page = args?.page
+      if (collection !== 'posts') return { docs: [], totalPages: 1 }
+      const n = page ?? 1
+      return {
+        docs: [{ slug: `post-${n}`, updatedAt: '2026-12-01T08:00:00.000Z' }],
+        totalPages: PAGES,
+      }
+    })
+
+    const { default: sitemap } = await import('./sitemap')
+    const entries = await sitemap()
+    const slugs = entries.map((e) => e.url.split('/news/')[1]).filter(Boolean)
+
+    expect(slugs).toEqual(['post-1', 'post-2', 'post-3'])
   })
 })

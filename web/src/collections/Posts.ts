@@ -3,6 +3,7 @@ import type { CollectionConfig } from 'payload'
 import { adminOrEditor } from '../access/adminOrEditor'
 import { authenticatedOrPublished } from '../access/authenticatedOrPublished'
 import { populatePublishedAt } from '../hooks/populatePublishedAt'
+import { populatePostDate } from '../hooks/populatePostDate'
 import { revalidatePost, revalidatePostDelete } from '../hooks/revalidatePost'
 import { slugField } from '../fields/slug'
 
@@ -124,7 +125,9 @@ export const Posts: CollectionConfig<'posts'> = {
     },
   ],
   hooks: {
-    beforeChange: [populatePublishedAt],
+    // Порядок важен: сначала «Дата публикации», потом «Дата новости» — второй
+    // хук берёт дату публикации, уже проставленную первым (промт КАРМАНА #875).
+    beforeChange: [populatePublishedAt, populatePostDate],
     afterChange: [revalidatePost],
     afterDelete: [revalidatePostDelete],
   },

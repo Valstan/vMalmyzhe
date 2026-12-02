@@ -83,11 +83,14 @@ const isAuthorized = (request: Request): boolean => {
   return secretMatches(given, process.env.GATEWAY_KEY_VMALMYZHE)
 }
 
-// Медиа, на которые ещё кто-то ссылается: пост (обложка и галерея), баннер
-// (картинка), страница (картинка). Проверка обязательна: внешние ключи на
-// media — `set null` (обложка, баннер, страница) и `cascade` (галерея), то
-// есть удаление файла, который ещё где-то нужен, МОЛЧА убрал бы картинку с
-// чужого места — без единой ошибки.
+// Медиа, на которые ещё кто-то ссылается: пост (обложка, галерея и картинки
+// в ТЕКСТЕ), баннер (картинка), страница (картинка и картинки в ТЕКСТЕ).
+// Проверка обязательна: внешние ключи на media — `set null` (обложка, баннер,
+// страница) и `cascade` (галерея), то есть удаление файла, который ещё
+// где-то нужен, МОЛЧА убрал бы картинку с чужого места — без единой ошибки.
+// А на картинку в ТЕКСТЕ внешнего ключа нет вовсе (ссылка лежит в jsonb), там
+// исчезновение выглядит ещё тише: узел остаётся, а картинки нет.
+// Промт КАРМАНА #875.
 const findReferencedMediaIds = async (
   payload: Payload,
   ids: number[],
@@ -134,6 +137,11 @@ const findReferencedMediaIds = async (
   for (const page of pages.docs) {
     const id = toMediaId(page.heroImage)
     if (id !== undefined) referenced.add(id)
+    // Картинки в ТЕКСТЕ страницы — те же картинки страницы (правило «список
+    // картинок поста — целое», промт КАРМАНА #875): ссылка на них лежит в
+    // jsonb, внешнего ключа нет, поэтому удаление файла не гасило узел —
+    // картинка исчезала со страницы молча.
+    for (const mediaId of contentMediaIds(page.content)) referenced.add(mediaId)
   }
 
   return referenced
@@ -350,6 +358,10 @@ export async function POST(request: Request): Promise<NextResponse> {
     // Картинки — по плану доставки (lib/ingest.ts, planMediaDelivery): список
     // картинок заменяется целиком (полная доставка) или не заменяется вовсе
     // (доставка неполная — прежние картинки и их файлы остаются).
+    // Прежний список картинок поста — ЦЕЛОЕ (обложка, галерея и картинки в
+    // ТЕКСТЕ): правило «список картинок поста — целое» (#492) на стороне
+    // освобождения применялось только половиной — обложкой и галереей
+    // (промт КАРМАНА #875).
     const oldMediaIds = postMediaIds(existingPost)
     const updated = await payload.update({
       collection: 'posts',
@@ -368,7 +380,19 @@ export async function POST(request: Request): Promise<NextResponse> {
       // каждый файл ещё три размера). Удаляем только то, на что больше никто
       // не ссылается, — иначе FK сделает это молча и картинка исчезнет с чужого
       // места без единой ошибки.
-      const stale = selectStaleMediaIds(oldMediaIds, mediaIds)
+      //
+      // Что пост ссылается ПОСЛЕ правки: новая обложка, новая галерея и те
+      // картинки ТЕКСТА, которые в тексте остались. Текст мог и не
+      // пересобираться (пост без текста и видео — пересобирать нечего), и
+      // тогда в посте остаются ПРЕЖНИЕ картинки текста: освобождать их нельзя,
+      // они ещё показываются. Раньше эта тонкость была не видна — прежние
+      // картинки текста просто не попадали в список на освобождение.
+      const keptTextMediaIds =
+        data.content === undefined
+          ? previousInlineMediaIds
+          : (plan.inlineMediaIds ?? previousInlineMediaIds)
+      const newMediaIds = [...new Set([...mediaIds, ...keptTextMediaIds])]
+      const stale = selectStaleMediaIds(oldMediaIds, newMediaIds)
       if (stale.length) {
         const referenced = await findReferencedMediaIds(payload, stale)
         for (const id of stale) {
