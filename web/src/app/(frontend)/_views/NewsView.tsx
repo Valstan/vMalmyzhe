@@ -26,12 +26,19 @@ export async function NewsView({
   const section = decodedSlug ? await getSectionBySlug(decodedSlug) : null
   if (sectionSlug && !section) notFound()
 
-  const [sections, feedBanners, { docs, totalPages }] = await Promise.all([
+  const [sections, feedBanners, { docs, totalPages, failed }] = await Promise.all([
     getSections(),
     getFeedBanners(),
     findPosts({ sectionId: section?.id, page, limit: POSTS_PER_PAGE }),
   ])
-  if (page > 1 && docs.length === 0) notFound()
+  // 404 — только когда чтение УДАЛОСЬ и страницы действительно нет.
+  //
+  // Причина (промт КАРМАНА #789). Раньше условие было «docs пуст → страницы
+  // нет», а пустой список приходит и при сбое чтения (мягкая деградация в
+  // lib/portal.ts::findPosts). Итог: минутный сбой БД отдавал ложный 404,
+  // закэшированный ISR'ом на минуту. Теперь сбой виден отдельно (`failed`),
+  // и страница не кэширует «такой страницы нет» там, где её есть.
+  if (!failed && page > 1 && docs.length === 0) notFound()
 
   const base = section ? `/news/section/${encodeURIComponent(section.slug ?? '')}` : '/news'
 
@@ -40,7 +47,11 @@ export async function NewsView({
       <h1>{section ? section.title : 'Новости'}</h1>
       {section?.description ? <p className="muted">{section.description}</p> : null}
       <SectionChips sections={sections} activeSlug={section?.slug ?? undefined} />
-      <PostList posts={docs} heading="h2" feedExtras={feedBanners} />
+      {failed ? (
+        <p className="muted">Лента сейчас недоступна — попробуйте обновить страницу чуть позже.</p>
+      ) : (
+        <PostList posts={docs} heading="h2" feedExtras={feedBanners} />
+      )}
       <Pagination
         page={page}
         totalPages={totalPages}

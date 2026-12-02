@@ -26,7 +26,7 @@ vi.mock('payload', () => ({
 // нужен (иначе тянется за БД), поэтому подменяем пустым.
 vi.mock('@payload-config', () => ({ default: {} }))
 
-import { getSectionBySlug, getSections } from './portal'
+import { findPosts, getSectionBySlug, getSections } from './portal'
 
 describe('чтение рубрики', () => {
   beforeEach(() => {
@@ -58,5 +58,38 @@ describe('список рубрик', () => {
     find.mockRejectedValue(new Error('ECONNREFUSED'))
 
     await expect(getSections()).resolves.toEqual([])
+  })
+})
+
+// Чтение ленты: «постов нет» и «ленту не прочитало» — РАЗНЫЕ вещи.
+//
+// Причина (промт КАРМАНА #789). Правило «сбой на detail-странице кидает, а не
+// даёт ложный 404» (lib/withRetry.ts) применялось к рубрике, но не к самой
+// ленте: `findPosts` глотал ошибку и отдавал пустой список — неотличимо от
+// «постов нет». Страница пагинации решала по пустому списку «страницы нет» →
+// notFound() → ЛОЖНЫЙ 404, закэшированный ISR'ом на минуту. А главная и поиск
+// показывали при этом «редакция готовит первые новости» и «ничего не нашлось»
+// — то есть говорили неправду о содержимом сайта.
+//
+// Правило одно на проект: чтение ленты сообщает, ЧТО произошло — «постов нет»
+// (failed: false) или «не прочиталось» (failed: true).
+describe('чтение ленты', () => {
+  beforeEach(() => {
+    find.mockReset()
+  })
+
+  it('успешное чтение — failed: false (это «постов нет», а не сбой)', async () => {
+    find.mockResolvedValue({ docs: [], totalPages: 0, totalDocs: 0 })
+
+    const res = await findPosts()
+    expect(res.failed).toBe(false)
+  })
+
+  it('сбой чтения — failed: true, а не «постов нет»', async () => {
+    find.mockRejectedValue(new Error('ECONNREFUSED 127.0.0.1:5432'))
+
+    const res = await findPosts()
+    expect(res.failed).toBe(true)
+    expect(res.docs).toEqual([])
   })
 })

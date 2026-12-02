@@ -29,7 +29,7 @@ async function getHome(): Promise<Home | null> {
 // Главная портала (M1): шапочный баннер, лента свежего с баннерами «в ленте»,
 // рубрики, сайдбарный баннер. Тексты главной — глобал home.
 export async function HomeView() {
-  const [home, sections, feedBanners, { docs: posts }] = await Promise.all([
+  const [home, sections, feedBanners, { docs: posts, failed }] = await Promise.all([
     getHome(),
     getSections(),
     getFeedBanners(),
@@ -66,7 +66,19 @@ export async function HomeView() {
             <Link href="/news">Все новости →</Link>
           </div>
           <SectionChips sections={sections} />
-          {posts.length ? <PostList posts={posts} feedExtras={feedBanners} /> : (
+          {failed ? (
+            // Сбой чтения — НЕ «новостей ещё нет»: раньше мягкая деградация
+            // ленты давала пустой список, и главная (ISR, минута) показывала
+            // «редакция готовит первые новости» — то есть говорила неправду о
+            // содержимом сайта (промт КАРМАНА #789).
+            <div className="empty-news">
+              <div className="empty-news__icon">▤</div>
+              <h3>Новости сейчас недоступны</h3>
+              <p>Не удалось прочитать ленту — попробуйте обновить страницу чуть позже.</p>
+            </div>
+          ) : posts.length ? (
+            <PostList posts={posts} feedExtras={feedBanners} />
+          ) : (
             <div className="empty-news">
               <div className="empty-news__icon">▤</div>
               <h3>Редакция готовит первые новости</h3>

@@ -412,6 +412,54 @@ def test_needs_reauth_prompt_login_requires_new_login():
 
 
 # ---------------------------------------------------------------------------
+# Граница значений, которые кладутся в строку кода
+# ---------------------------------------------------------------------------
+
+
+async def test_code_challenge_too_long_is_refused(session, make_user, make_oauth_client):
+    """Слишком длинный code_challenge — протокольный отказ, а не падение на записи.
+
+    Причина (промт КАРМАНА #789). ``code_challenge`` приходит из запроса
+    клиента, а колонка в БД — ``varchar(128)``. Длинное значение упиралось в
+    ограничение колонки: Postgres отдавал «value too long for type character
+    varying(128)», то есть 500 на ПУБЛИЧНОМ ``/oidc/authorize`` вместо отказа
+    по существу. Проверка — на границе, до записи.
+    """
+    user = await make_user()
+    client = await make_oauth_client(is_confidential=False)
+    with pytest.raises(OidcError) as exc:
+        await _issue(session, user, client, code_challenge="x" * 500)
+    assert exc.value.error == "invalid_request"
+
+
+async def test_nonce_too_long_is_refused(session, make_user, make_oauth_client):
+    """Слишком длинный nonce — протокольный отказ, а не падение на записи.
+
+    Колонка ``nonce`` в БД — ``varchar(255)``; значение приходит из запроса
+    клиента, поэтому граница проверяется на входе (промт КАРМАНА #789).
+    """
+    user = await make_user()
+    client = await make_oauth_client(is_confidential=False)
+    with pytest.raises(OidcError) as exc:
+        await _issue(session, user, client, nonce="n" * 500)
+    assert exc.value.error == "invalid_request"
+
+
+async def test_normal_length_values_are_accepted(session, make_user, make_oauth_client):
+    """Штатные значения проходят: граница не должна рубить живой поток."""
+    user = await make_user()
+    client = await make_oauth_client(is_confidential=False)
+    raw = await _issue(
+        session,
+        user,
+        client,
+        code_challenge=create_s256_code_challenge("verifier-1"),
+        nonce="n" * 255,
+    )
+    assert raw
+
+
+# ---------------------------------------------------------------------------
 # Discovery
 # ---------------------------------------------------------------------------
 

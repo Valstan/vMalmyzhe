@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
 
-import { parsePageNumber } from '../../../../../../../lib/pageNumber'
+import { parseFeedPageNumber } from '../../../../../../../lib/pageNumber'
 import { getSectionMeta } from '../../../../../../../lib/portal'
 import { decodeSlugParam } from '../../../../../../../lib/slugParam'
 import { NewsView } from '../../../../../_views/NewsView'
@@ -14,9 +14,13 @@ type Args = { params: Promise<{ slug: string; n: string }> }
 // Номер страницы — только каноничная запись целого числа (lib/pageNumber).
 // Раньше брался как `Number(n)`, и «02»/«2.0»/«0x10» отдавали ту же страницу
 // по другому адресу — бесконечно много дублей (промт КАРМАНА #422).
+//
+// Правило «номер страницы пагинации ленты — каноничное целое от второго» —
+// одно на проект (lib/pageNumber::parseFeedPageNumber): прежде та же проверка
+// жила копией в этом маршруте и в маршруте пагинации ленты (промт КАРМАНА #789).
 const pageOf = (n: string): number => {
-  const page = parsePageNumber(n)
-  if (page === undefined || page < 2) notFound()
+  const page = parseFeedPageNumber(n)
+  if (page === undefined) notFound()
   return page
 }
 
@@ -29,9 +33,10 @@ export default async function SectionPageN({ params }: Args) {
 export async function generateMetadata({ params }: Args): Promise<Metadata> {
   const { slug, n } = await params
   // Мусорный номер — не страница: свой адрес не объявляем (иначе 404-страница
-  // рекламировала бы несуществующий адрес каноническим).
-  const page = parsePageNumber(n)
-  if (page === undefined || page < 2) return {}
+  // рекламировала бы несуществующий адрес каноническим). Правило — то же, что в
+  // теле страницы (одно на проект, lib/pageNumber::parseFeedPageNumber).
+  const page = parseFeedPageNumber(n)
+  if (page === undefined) return {}
   // Тот же декод, что и в теле страницы (одно правило — lib/slugParam).
   const decoded = decodeSlugParam(slug)
   if (!decoded) return {}

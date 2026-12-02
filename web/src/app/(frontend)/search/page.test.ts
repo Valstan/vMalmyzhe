@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { renderToStaticMarkup } from 'react-dom/server'
 
 // Параметр запроса может прийти МАССИВОМ (промт КАРМАНА #467).
 //
@@ -53,5 +54,36 @@ describe('страница поиска: параметр q приходит м�
     await render(undefined)
 
     expect(findPosts).not.toHaveBeenCalled()
+  })
+})
+
+// Сбой чтения ленты ≠ «ничего не нашлось» (промт КАРМАНА #789).
+//
+// Причина. Чтение ленты мягко деградирует к пустому списку, и страница поиска
+// по этому пустому списку писала «Ничего не нашлось. Попробуйте иначе.» — то
+// есть человек, ищущий при живом сайте, читал «ничего не нашлось». Теперь
+// сбой виден отдельно (`failed`).
+describe('страница поиска: сбой чтения ≠ «ничего не нашлось»', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+  })
+
+  const renderHtml = async (q: string) =>
+    renderToStaticMarkup(await SearchPage({ searchParams: Promise.resolve({ q }) as never }))
+
+  it('при сбое страница говорит, что поиск недоступен', async () => {
+    findPosts.mockResolvedValue({ docs: [], totalDocs: 0, totalPages: 0, failed: true })
+
+    const html = await renderHtml('Малмыж')
+    expect(html).toContain('Поиск сейчас недоступен')
+    expect(html).not.toContain('Ничего не нашлось')
+  })
+
+  it('при живом чтении без результатов — прежний текст', async () => {
+    findPosts.mockResolvedValue({ docs: [], totalDocs: 0, totalPages: 0, failed: false })
+
+    const html = await renderHtml('Малмыж')
+    expect(html).toContain('Ничего не нашлось')
+    expect(html).not.toContain('Поиск сейчас недоступен')
   })
 })
