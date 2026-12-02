@@ -1,0 +1,91 @@
+"""Разбор сессионной куки ЕСА: мусорное поле не должно ронять сервис.
+
+Промт КАРМАНА #725. Находка: ``app/session.py`` читал ``iat`` как
+``int(iat)`` БЕЗ защиты, тогда как ``uid`` рядом был защищён. ``iat`` — поле
+payload'а сессионного токена, а не число, вычисленное нами: формат поля
+менялся (старые cookie без ``iat`` — штатная история), и нечисловой ``iat``
+ронял ``ValueError`` ВНУТРИ миддлвара — то есть 500 на КАЖДЫЙ запрос
+человека, включая страницу входа. То есть человек не мог войти вообще.
+
+Правило разбора одно: «не число → не знаем» (как у ``uid``), а не «упали».
+"""
+
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import time
+
+from app.auth import _secret, session_cookie_name, session_fragment
+from app.b64 import b64e
+
+
+def _signed_token(payload: dict) -> str:
+    """Собрать сессионный токен с произвольным payload'ом (подпись та же)."""
+    body = b64e(json.dumps(payload, separators=(",", ":")).encode())
+    sig = hmac.new(_secret(), body.encode(), hashlib.sha256).digest()
+    return f"{body}.{b64e(sig)}"
+
+
+async def test_garbage_iat_does_not_break_the_service(client, make_user):
+    """Нечисловой ``iat`` — сессия просто без времени входа, а не 500.
+
+    Прежде ``int("не-число")`` бросал ValueError прямо в миддлваре, и любой
+    запрос этого человека (включая страницу входа) отвечал 500.
+    """
+    user = await make_user()
+    token = _signed_token(
+        {
+            "uid": user.id,
+            "role": user.role,
+            "pf": session_fragment(user),
+            "iat": "не-число",
+            "exp": int(time.time()) + 3600,
+        }
+    )
+
+    resp = await client.get("/", cookies={session_cookie_name(): token})
+
+    assert resp.status_code == 200
+
+
+async def test_session_with_garbage_iat_still_recognises_the_user(client, make_user):
+    """Мусор в ``iat`` не обнуляет саму сессию — человек остаётся узнанным.
+
+    Время входа при этом просто НЕ заявляется (``auth_time`` в id_token не
+    едет) — ровно как у старой cookie без ``iat``.
+    """
+    user = await make_user()
+    token = _signed_token(
+        {
+            "uid": user.id,
+            "role": user.role,
+            "pf": session_fragment(user),
+            "iat": "не-число",
+            "exp": int(time.time()) + 3600,
+        }
+    )
+
+    resp = await client.get("/", cookies={session_cookie_name(): token})
+
+    assert resp.status_code == 200
+    assert "Вы уже вошли как" in resp.text
+
+
+async def test_session_without_iat_still_works(client, make_user):
+    """Старая cookie без ``iat`` — тоже штатный случай, а не ошибка."""
+    user = await make_user()
+    token = _signed_token(
+        {
+            "uid": user.id,
+            "role": user.role,
+            "pf": session_fragment(user),
+            "exp": int(time.time()) + 3600,
+        }
+    )
+
+    resp = await client.get("/", cookies={session_cookie_name(): token})
+
+    assert resp.status_code == 200
+    assert "Вы уже вошли как" in resp.text

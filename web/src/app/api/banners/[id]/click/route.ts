@@ -48,8 +48,25 @@ export async function GET(
       }
       return found
     })
-  } catch {
-    return NextResponse.json({ error: 'not found' }, { status: 404 })
+  } catch (error) {
+    // Отказ чтения — разбираем на два случая (промт КАРМАНА #725).
+    //
+    // Прежде здесь стоял `catch { return 404 }` — ЛЮБАЯ ошибка отдавалась как
+    // «баннер не найден», и БЕЗ строки в журнале. То есть падение БД (или
+    // дрейф схемы) было неотличимо от «баннера нет»: счётчик не рос, клик
+    // уводил на 404, и узнать о поломке можно было только глазами владельца —
+    // ровно тот класс, что в проекте уже описан в lib/withRetry.ts::degraded
+    // («без строки в журнале полное падение БД выглядит как "на портале просто
+    // пусто"»).
+    //
+    // «Баннера нет» — это Payload NotFound (status 404), то есть штатный
+    // ответ 404. Всё остальное — сбой: 500 и строка в журнале.
+    const status = (error as { status?: unknown } | null | undefined)?.status
+    if (status === 404) {
+      return NextResponse.json({ error: 'not found' }, { status: 404 })
+    }
+    payload.logger.error(`banner ${numericId}: прочитать не удалось: ${String(error)}`)
+    return NextResponse.json({ error: 'unavailable' }, { status: 500 })
   }
 
   // Открытый redirect наружу не даём: ведём только на ссылку из самого баннера.

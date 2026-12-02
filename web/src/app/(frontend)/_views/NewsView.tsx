@@ -20,6 +20,9 @@ export async function NewsView({
   // а не падение страницы (раньше был 500).
   const decodedSlug = sectionSlug ? decodeSlugParam(sectionSlug) : null
   if (sectionSlug && !decodedSlug) notFound()
+  // Рубрика — detail-страница: сбой чтения ПРОБРАСЫВАЕТСЯ (правило в
+  // lib/withRetry.ts), чтобы ISR не закэшировал ложный 404. «Рубрики нет» —
+  // это null, и тогда notFound() (промт КАРМАНА #725).
   const section = decodedSlug ? await getSectionBySlug(decodedSlug) : null
   if (sectionSlug && !section) notFound()
 

@@ -66,19 +66,35 @@ export async function getSections(): Promise<SectionDoc[]> {
 }
 
 export async function getSectionBySlug(slug: string): Promise<SectionDoc | null> {
-  try {
-    return await withRetry(async () => {
-      const payload = await getPayload({ config })
-      const res = await payload.find({
-        collection: 'sections',
-        where: { slug: { equals: slug } },
-        depth: 0,
-        limit: 1,
-      })
-      return (res.docs[0] as SectionDoc | undefined) ?? null
+  // Сбой чтения ПРОБРАСЫВАЕТСЯ — правило «на detail-странице сбой кидает, а
+  // не даёт ложный 404» (lib/withRetry.ts). Раньше здесь стоял
+  // `degraded(...) → null`, и страница рубрики трактовала null как «рубрики
+  // нет» → notFound() → ЛОЖНЫЙ 404, закэшированный ISR'ом на минуту: минутный
+  // сбой БД уводил целую рубрику в 404 (промт КАРМАНА #725).
+  //
+  // «Рубрики нет» — это null (запрос прошёл, документ не найден); «не
+  // прочиталось» — ошибка, и её решает вызывающий код.
+  return withRetry(async () => {
+    const payload = await getPayload({ config })
+    const res = await payload.find({
+      collection: 'sections',
+      where: { slug: { equals: slug } },
+      depth: 0,
+      limit: 1,
     })
+    return (res.docs[0] as SectionDoc | undefined) ?? null
+  })
+}
+
+// Рубрика для МЕТАДАННЫХ: сбой чтения — пустые метаданные, а не падение
+// страницы. Метаданные не обязаны знать про рубрику, но страница обязана
+// остаться живой: поэтому здесь мягкая деградация, а в теле страницы —
+// пробрасывание (см. getSectionBySlug).
+export async function getSectionMeta(slug: string): Promise<SectionDoc | null> {
+  try {
+    return await getSectionBySlug(slug)
   } catch (err) {
-    return degraded('portal/getSectionBySlug', null, err)
+    return degraded('portal/getSectionMeta', null, err)
   }
 }
 

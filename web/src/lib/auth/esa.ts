@@ -9,6 +9,7 @@
 // байт, сверяется Сарафаном тремя посимвольными сравнениями без нормализации
 // (письмо brain 25.08). Сам поток (start/callback/сессия) — следующим PR.
 import { ESA_ISSUER_DEFAULT as ESA_ISSUER_DEFAULT_SRC, normalizeUrl as normalizeUrlSrc } from '../securityHeaders.mjs'
+import { configuredServerUrl } from '../site'
 
 // Issuer ЕСА и нормализация живут в `lib/securityHeaders.mjs` (plain ESM):
 // тот же модуль импортирует `next.config.js` для CSP `form-action` (G311).
@@ -62,7 +63,7 @@ export const getEsaConfig = (): EsaConfig | null => {
   const issuer = normalizeUrl(process.env.ESA_ISSUER_URL || ESA_ISSUER_DEFAULT)
   const redirectUri = process.env.ESA_REDIRECT_URI
     ? normalizeUrl(process.env.ESA_REDIRECT_URI)
-    : buildRedirectUri(process.env.NEXT_PUBLIC_SERVER_URL || '')
+    : buildRedirectUri(configuredServerUrl())
   if (!issuer || !redirectUri) return null
 
   return {
