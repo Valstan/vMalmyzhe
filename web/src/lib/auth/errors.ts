@@ -14,12 +14,34 @@ const AUTH_ERRORS: Record<string, string> = {
   email_taken: 'Этот адрес уже занят другим аккаунтом — попробуйте другой.',
   invite_required: 'Регистрация по инвайт-коду: введите код.',
   invalid_invite: 'Неверный инвайт-код.',
-  invalid_request: 'Проверьте логин и пароль: логин — латиницей, пароль — от 8 знаков.',
+  invalid_request: 'Проверьте логин и пароль.',
   rate_limited: 'Слишком много попыток входа. Подождите минуту и повторите.',
   unavailable: 'Единая система авторизации сейчас недоступна. Попробуйте позже.',
   session: 'Вход не завершился. Попробуйте ещё раз.',
   failed: 'Вход не удался. Попробуйте ещё раз.',
 }
 
-export const authErrorText = (code: string | null): string | null =>
-  code ? (AUTH_ERRORS[code] ?? AUTH_ERRORS.unavailable ?? null) : null
+// Тексты, зависящие от режима формы.
+//
+// Требования «логин — латиницей, пароль — от 8 знаков» — это правило
+// РЕГИСТРАЦИИ (esa/app/accounts.py::RegisterIn). При ВХОДЕ оно не действует:
+// сервис принимает и логин короче трёх знаков, и пароль короче восьми
+// (перенесённые со Сарафана аккаунты) — и отказывает по существу, когда
+// данные неверны. Называть при отказе по входу требования регистрации —
+// неправда: человек читал бы про свои данные то, чего о них никто не
+// утверждал (промт КАРМАНА #544).
+const REGISTER_ONLY_ERRORS: Record<string, string> = {
+  invalid_request: 'Проверьте логин и пароль: логин — латиницей, пароль — от 8 знаков.',
+}
+
+export const authErrorText = (
+  code: string | null,
+  mode: 'login' | 'register' = 'login',
+): string | null => {
+  if (!code) return null
+  const text =
+    mode === 'register'
+      ? (REGISTER_ONLY_ERRORS[code] ?? AUTH_ERRORS[code])
+      : AUTH_ERRORS[code]
+  return text ?? AUTH_ERRORS.unavailable ?? null
+}

@@ -111,6 +111,20 @@
         // ЕСА. Операторских страниц Сарафана (дашборд, /tokens, /ad, /posts)
         // на боксе входа нет — туда вести некуда.
         const defaultLanding = {{ default_landing | tojson }};
+        // Текст отказа — только строка.
+        //
+        // Причина (промт КАРМАНА #544): у отказа по проверке тела `detail` —
+        // СПИСОК проверок, и присваивание его в текстовое поле превращало
+        // список в «[object Object]»: человек видел мусор вместо отказа. Текст
+        // едет отдельным полем `message`, а `detail` годится, только если это
+        // тоже строка.
+        const refusalText = (data) => {
+            if (!data || typeof data !== 'object') return '';
+            if (typeof data.message === 'string' && data.message) return data.message;
+            if (typeof data.detail === 'string' && data.detail) return data.detail;
+            return '';
+        };
+
         if (safeNext) {
             document.getElementById('vk-login-btn').href = '/auth/vk/login?next=' + encodeURIComponent(safeNext);
         }
@@ -125,9 +139,39 @@
             });
         }
 
+        // Требования РЕГИСТРАЦИИ показываются только в режиме регистрации.
+        //
+        // Причина (промт КАРМАНА #544). Правило «логин — 3..64 латиницей, пароль
+        // — от 8 знаков» — это правило регистрации (esa/app/accounts.py::
+        // RegisterIn), и в режиме входа оно НЕ действует: сервис принимает и
+        // логин короче трёх знаков, и пароль короче восьми (перенесённые со
+        // Сарафана аккаунты). Требовать их при входе — значит запретить человеку
+        // войти. На портале требования уже так и работают (страница входа
+        // портала) — здесь форма одна на оба режима, поэтому правило включается
+        // вместе с режимом.
+        const loginInput = document.getElementById('login');
+        const passwordInput = document.getElementById('password');
+        const applyRegisterRules = (on) => {
+            if (on) {
+                loginInput.setAttribute('pattern', '[A-Za-z0-9_.-]{3,64}');
+                loginInput.setAttribute('minlength', '3');
+                passwordInput.setAttribute('minlength', '8');
+                passwordInput.setAttribute('placeholder', 'не короче 8 знаков');
+            } else {
+                loginInput.removeAttribute('pattern');
+                loginInput.removeAttribute('minlength');
+                passwordInput.removeAttribute('minlength');
+                passwordInput.removeAttribute('placeholder');
+            }
+        };
+
+        // Форма открывается в режиме входа — требований регистрации нет.
+        applyRegisterRules(registerMode);
+
         document.getElementById('mode-toggle').addEventListener('click', (e) => {
             e.preventDefault();
             registerMode = !registerMode;
+            applyRegisterRules(registerMode);
             if (inviteRequired) {
                 inviteGroup.classList.toggle('d-none', !registerMode);
             }
@@ -155,7 +199,7 @@
                 });
                 const data = await resp.json().catch(() => ({}));
                 if (!resp.ok) {
-                    errorBox.textContent = data.detail || ('Ошибка ' + resp.status);
+                    errorBox.textContent = refusalText(data) || ('Ошибка ' + resp.status);
                     errorBox.classList.remove('d-none');
                     return;
                 }

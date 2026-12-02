@@ -12,13 +12,13 @@
 from __future__ import annotations
 
 import logging
-from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request, Response
-from pydantic import BaseModel, Field
 
 from ..accounts import (
     AccountError,
+    LoginIn,
+    RegisterIn,
     find_user_by_login,
     register_user,
 )
@@ -36,17 +36,10 @@ from ._limits import enforce_ip_rate
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
-
-class LoginIn(BaseModel):
-    login: str = Field(..., min_length=1, max_length=64)
-    password: str = Field(..., min_length=1, max_length=256)
-
-
-class RegisterIn(BaseModel):
-    login: str = Field(..., min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_.-]+$")
-    password: str = Field(..., min_length=8, max_length=256)
-    email: Optional[str] = Field(None, max_length=255)
-    invite_code: Optional[str] = Field(None, max_length=128)
+# Правило «что считается логином и паролем» — в ``app/accounts.py`` (одно
+# место на сервис). Здесь оно больше не дублируется: прежние копии моделей
+# жили в этом файле и в ``routes/internal.py``, и правка в одной не доезжала
+# в другую (промт КАРМАНА #544).
 
 
 def cookie_domain() -> str | None:

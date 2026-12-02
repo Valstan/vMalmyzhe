@@ -51,3 +51,38 @@ describe('страница входа: параметры приходят ма�
     expect(html).not.toContain('Создать аккаунт')
   })
 })
+
+// Требования «логин — 3..64 латиницей» и «пароль — от 8 знаков» — это
+// правило РЕГИСТРАЦИИ (esa/app/accounts.py::RegisterIn). Применённые к входу,
+// они не пускали человека с перенесённым аккаунтом (пароль короче 8 знаков)
+// даже на страницу входа: браузер блокировал отправку формы. А текст отказа
+// с теми же требованиями говорил человеку неправду — про его данные, о
+// которых никто ничего не утверждал (промт КАРМАНА #544).
+describe('страница входа: требования регистрации не применяются к входу', () => {
+  it('в режиме входа форма не требует правил регистрации', async () => {
+    const html = await render({})
+
+    expect(html).not.toContain('pattern="[A-Za-z0-9_.-]{3,64}"')
+    expect(html).not.toContain('minLength="3"')
+    expect(html).not.toContain('minLength="8"')
+    expect(html).not.toContain('не короче 8 знаков')
+  })
+
+  it('в режиме регистрации требования на месте', async () => {
+    const html = await render({ mode: 'register' })
+
+    expect(html).toContain('pattern="[A-Za-z0-9_.-]{3,64}"')
+    expect(html).toContain('minLength="3"')
+    expect(html).toContain('minLength="8"')
+    expect(html).toContain('не короче 8 знаков')
+  })
+
+  it('текст отказа при входе не обещает правил регистрации', async () => {
+    const loginHtml = await render({ error: 'invalid_request' })
+    expect(loginHtml).toContain('Проверьте логин и пароль')
+    expect(loginHtml).not.toContain('от 8 знаков')
+
+    const registerHtml = await render({ mode: 'register', error: 'invalid_request' })
+    expect(registerHtml).toContain('от 8 знаков')
+  })
+})

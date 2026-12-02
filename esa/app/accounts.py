@@ -31,6 +31,7 @@ import hmac
 import logging
 from typing import Optional
 
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 
@@ -38,6 +39,46 @@ from .config import get_invite_code, get_owner_logins
 from .models import RadarUser
 
 logger = logging.getLogger(__name__)
+
+
+# ---------------------------------------------------------------------------
+# Правило «что считается логином и паролем» — ОДНО место на сервис
+# ---------------------------------------------------------------------------
+#
+# Причина (промт КАРМАНА #544). Модели тела запроса были написаны ДВАЖДЫ: в
+# ``app/routes/auth.py`` (публичные маршруты) и в ``app/routes/internal.py``
+# (внутренний API) — копия копии, поле в поле. Пока это копии, правка в одной
+# не доезжает в другую: один и тот же человек заводил бы себя двумя разными
+# путями с разными правилами — ровно то, от чего предостерегает докстрока
+# этого модуля.
+#
+# Правило одно, и у него два режима:
+#
+#   * ВХОД — логин 1..64 (любой символ), пароль 1..256;
+#   * РЕГИСТРАЦИЯ — логин 3..64 (латиница, цифры, ``_``, ``.``, ``-``),
+#     пароль 8..256.
+#
+# Разница между режимами — не украшение. Правило входа мягче правила
+# регистрации намеренно: перенесённые со Сарафана аккаунты могут иметь
+# короткий логин и короткий пароль, и сервис их принимает. Портал же держал
+# копию правила, строже сервиса, и одинаковую для обоих режимов — из-за чего
+# человек с таким аккаунтом не мог войти через портал (промт КАРМАНА #544).
+
+
+class LoginIn(BaseModel):
+    """Тело входа: логин и пароль существующего аккаунта."""
+
+    login: str = Field(..., min_length=1, max_length=64)
+    password: str = Field(..., min_length=1, max_length=256)
+
+
+class RegisterIn(BaseModel):
+    """Тело регистрации: правило НОВОГО аккаунта."""
+
+    login: str = Field(..., min_length=3, max_length=64, pattern=r"^[a-zA-Z0-9_.-]+$")
+    password: str = Field(..., min_length=8, max_length=256)
+    email: Optional[str] = Field(None, max_length=255)
+    invite_code: Optional[str] = Field(None, max_length=128)
 
 
 class AccountError(Exception):

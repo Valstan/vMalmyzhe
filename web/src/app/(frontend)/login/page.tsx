@@ -33,7 +33,11 @@ export default async function LoginPage({ searchParams }: Args) {
   // Раньше массив ломал код отказа («система недоступна» вместо «логин
   // занят») и режим регистрации.
   const register = firstParam(sp.mode) === 'register'
-  const error = authErrorText(firstParam(sp.error))
+  // Текст отказа зависит от режима: требования «логин — латиницей, пароль —
+  // от 8 знаков» — это правило РЕГИСТРАЦИИ. При входе они не действуют
+  // (сервис принимает и логин короче трёх знаков, и пароль короче восьми), и
+  // называть их при отказе по входу было бы неправдой (промт КАРМАНА #544).
+  const error = authErrorText(firstParam(sp.error), register ? 'register' : 'login')
   // Гард возврата — тот же, что и в маршрутах входа (`lib/auth/nextPath.ts`):
   // правило одно на страницу, парольный вход и возврат из ВК.
   const next = sanitizeNextPath(firstParam(sp.next)) ?? '/'
@@ -68,10 +72,10 @@ export default async function LoginPage({ searchParams }: Args) {
               name="login"
               type="text"
               required
-              minLength={3}
+              minLength={register ? 3 : undefined}
               maxLength={64}
               autoComplete="username"
-              pattern="[A-Za-z0-9_.-]{3,64}"
+              pattern={register ? '[A-Za-z0-9_.-]{3,64}' : undefined}
               placeholder="ivan_petrov"
             />
           </label>
@@ -81,10 +85,10 @@ export default async function LoginPage({ searchParams }: Args) {
               name="password"
               type="password"
               required
-              minLength={8}
+              minLength={register ? 8 : undefined}
               maxLength={256}
               autoComplete={register ? 'new-password' : 'current-password'}
-              placeholder="не короче 8 знаков"
+              placeholder={register ? 'не короче 8 знаков' : undefined}
             />
           </label>
           {register ? (
