@@ -2,7 +2,7 @@
 import Link from 'next/link'
 import React from 'react'
 
-import { formatPostDate } from '../../../lib/format'
+import { formatPostDate, postVisibleDate } from '../../../lib/format'
 import type { PostListItem, SectionDoc, MediaDoc } from '../../../lib/portal'
 
 // Карточки ленты (M1): миниатюра-обложка, рубрика-ссылка, дата.
@@ -34,7 +34,7 @@ function PostCard({ post, heading = 'h3' }: { post: PostListItem; heading?: 'h2'
           </Link>
         </H>
         <p className="post-list__meta">
-          {formatPostDate(post.date || post.publishedAt)}
+          {formatPostDate(postVisibleDate(post))}
           {section?.slug ? (
             <>
               {' · '}

@@ -37,9 +37,25 @@ export const populatePostDate: CollectionBeforeChangeHook = ({ data, operation, 
   // исправлено с «Датой публикации» (промт КАРМАНА #400): иначе каждая
   // правка новости переписывала бы дату.
   if (data.date === undefined && originalDoc?.date) return data
-  // Дата публикации, которая будет у поста после этой правки.
-  const publishedAt =
-    data.publishedAt !== undefined ? data.publishedAt : originalDoc?.publishedAt
-  if (!publishedAt) return data
-  return { ...data, date: publishedAt }
+  // Запасная дата — цепочкой, и ни одним звеном не зависящей от того, что
+  // редактор может снять:
+  //
+  //   1) «Дата публикации» из запроса (её задал импортёр или редактор);
+  //   2) «Дата публикации» самого документа (правка её не упомянула);
+  //   3) прежняя «Дата новости» самого документа.
+  //
+  // Причина (промт КАРМАНА #1079). Раньше запасная дата бралась ТОЛЬКО из
+  // `data.publishedAt` — значения, которое редактор может снять (null). Тогда
+  // хук возвращал данные без даты, и правило «дата новости не бывает пустой»
+  // (промт КАРМАНА #875) молча нарушалось: Postgres ставит NULL первым в
+  // `ORDER BY date DESC`, то есть новость всплывала в начало ленты, а дата не
+  // показывалась вовсе — ни в карточке, ни в RSS, ни в llms.txt. То есть
+  // гарантия правила зависела от состояния ДРУГОГО поля, которое редактор
+  // мог снять. Теперь цепочка доходит до прежней даты новости самого
+  // документа — и правило держится при любом состоянии полей.
+  const publishedAt = data.publishedAt || originalDoc?.publishedAt || undefined
+  const previousDate = originalDoc?.date || undefined
+  const fallback = publishedAt || previousDate || undefined
+  if (!fallback) return data
+  return { ...data, date: fallback }
 }

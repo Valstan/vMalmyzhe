@@ -1,6 +1,7 @@
 import config from '@payload-config'
 import { getPayload } from 'payload'
 
+import { postVisibleDate } from '../../lib/format'
 import { extractText } from '../../lib/lexicalText'
 import { feedUnavailable, readFeedPosts, type FeedPost } from '../../lib/machineFeeds'
 import { SITE_DESC, SITE_NAME, SITE_URL } from '../../lib/site'
@@ -40,7 +41,7 @@ export async function GET(): Promise<Response> {
   for (const p of posts) {
     if (!p.slug) continue
     const url = `${SITE_URL}/news/${encodeURIComponent(p.slug)}`
-    const stamp = p.date || p.publishedAt
+    const stamp = postVisibleDate(p)
     const category =
       typeof p.section === 'object' && p.section?.title
         ? `\n      <category>${escape(p.section.title)}</category>`

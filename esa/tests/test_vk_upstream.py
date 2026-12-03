@@ -159,3 +159,47 @@ async def test_vk_token_answer_that_is_not_an_object_is_a_readable_error():
             client=_FakeClient(["не объект"]),
         )
 
+
+async def test_vk_profile_refusal_names_what_vk_said():
+    """Отказ на профиле называет свой факт — как на обмене кода.
+
+    Причина (промт КАРМАНА #1079). Правило #1031 («каждый отказ называет свой
+    факт») действует на обмене кода: там в текст отказа идёт то, что ответил
+    ВК (``error_description``/``error``), а если этого нет — HTTP-статус. На
+    профиле правило не действовало: отказ всегда звучал одинаково — «VK не
+    вернул профиль пользователя», — и ни что ответил ВК, ни HTTP-статуса в
+    тексте не было. Человек на странице входа читал отказ, который ничего не
+    говорил о причине, а разбор вклада в журнал вёл не туда.
+    """
+    with pytest.raises(VkUpstreamError) as exc:
+        await fetch_vk_user(
+            "token",
+            client=_FakeClient(
+                {"error": "invalid_token", "error_description": "token expired"},
+                status_code=401,
+            ),
+        )
+
+    message = str(exc.value)
+    assert "token expired" in message
+    assert "недоступен" not in message
+
+
+async def test_vk_profile_refusal_names_http_status_when_vk_said_nothing():
+    """ВК не объяснил причину — в отказе называется HTTP-статус."""
+    with pytest.raises(VkUpstreamError) as exc:
+        await fetch_vk_user("token", client=_FakeClient({"user": {}}, status_code=503))
+
+    assert "503" in str(exc.value)
+
+
+async def test_vk_profile_refusal_says_that_there_is_no_profile():
+    """Ответ 200, но профиля в нём нет — отказ называет и этот факт."""
+    with pytest.raises(VkUpstreamError) as exc:
+        await fetch_vk_user("token", client=_FakeClient({"user": {}}, status_code=200))
+
+    message = str(exc.value)
+    assert "профиля" in message
+    assert "HTTP 200" not in message
+
+
