@@ -1,4 +1,4 @@
-import { getPayload } from 'payload'
+import { getPayload, type Payload } from 'payload'
 import { NextResponse } from 'next/server'
 import config from '../../../../payload.config'
 import {
@@ -86,6 +86,29 @@ const isAuthorized = (request: Request): boolean => {
 // Медиа, на которые ещё кто-то ссылается: пост (обложка, галерея и картинки
 // в ТЕКСТЕ), баннер (картинка), страница (картинка и картинки в ТЕКСТЕ).
 // Правило живёт в одном месте — lib/mediaReferences.ts (промт КАРМАНА #895).
+
+// Удаление файла картинки — ОДНО место на маршрут (промт КАРМАНА #963).
+//
+// Правило было написано дважды: в ветке «освобождение заменённых файлов» и в
+// ветке «доставка неполная, довезенные файлы в пост не пошли» — копия копии:
+// правка в одной не доезжала до другой (например, «файл удалился — предупреждение
+// в ответе» — можно было поменять в одной ветке и забыть про другую).
+//
+// Поведение прежнее: сбой удаления НЕ роняет доставку — о нём сообщаем в
+// предупреждениях ответа.
+const deleteMediaQuietly = async (
+  payload: Payload,
+  id: number,
+  warnings: string[],
+): Promise<void> => {
+  try {
+    await payload.delete({ collection: 'media', id })
+  } catch (error) {
+    warnings.push(
+      `media ${id}: not deleted: ${error instanceof Error ? error.message : 'delete failed'}`,
+    )
+  }
+}
 
 export async function POST(request: Request): Promise<NextResponse> {
   if (!process.env.GATEWAY_KEY_VMALMYZHE) {
@@ -337,13 +360,7 @@ export async function POST(request: Request): Promise<NextResponse> {
         const referenced = await collectReferencedMediaIds(payload, stale)
         for (const id of stale) {
           if (referenced.has(id)) continue
-          try {
-            await payload.delete({ collection: 'media', id })
-          } catch (error) {
-            warnings.push(
-              `media ${id}: not deleted: ${error instanceof Error ? error.message : 'delete failed'}`,
-            )
-          }
+          await deleteMediaQuietly(payload, id, warnings)
         }
       }
     } else if (mediaIds.length) {
@@ -351,13 +368,7 @@ export async function POST(request: Request): Promise<NextResponse> {
       // картинок остался прежним) — на них ничего не ссылается, и оставлять их
       // значит копить файлы на проде (то, что чинили в #412).
       for (const id of mediaIds) {
-        try {
-          await payload.delete({ collection: 'media', id })
-        } catch (error) {
-          warnings.push(
-            `media ${id}: not deleted: ${error instanceof Error ? error.message : 'delete failed'}`,
-          )
-        }
+        await deleteMediaQuietly(payload, id, warnings)
       }
     }
 
