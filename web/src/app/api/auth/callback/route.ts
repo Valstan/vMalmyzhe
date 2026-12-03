@@ -8,7 +8,7 @@ import {
   verifyIdToken,
 } from '../../../../lib/auth/oidc'
 import { sessionFromClaims } from '../../../../lib/auth/session'
-import { TX_COOKIE, authEnv, clearTxCookie, setPortalSessionCookie } from '../_shared'
+import { TX_COOKIE, authEnv, clearTxCookie, isSecure, setPortalSessionCookie } from '../_shared'
 
 // GET /api/auth/callback — возврат из ЕСА: state против подписанной cookie
 // (CSRF), code → токены (PKCE-verifier + client_secret), проверка id_token
@@ -25,7 +25,11 @@ export const GET = async (req: NextRequest): Promise<Response> => {
   const fail = (reason: string): Response => {
     console.error(`[auth/callback] отказ: ${reason}`)
     const res = NextResponse.redirect(new URL('/?auth=failed', env.serverUrl), 302)
-    clearTxCookie(res)
+    // Гашение транзакционной cookie — общим правилом (`_shared.ts`): тем же
+    // набором атрибутов, которым её ставили. Без `Secure` браузер удаление
+    // проигнорирует (RFC 6265bis), и транзакция останется в браузере
+    // (промт КАРМАНА #1134).
+    clearTxCookie(res, isSecure(env))
     return res
   }
 
@@ -56,7 +60,7 @@ export const GET = async (req: NextRequest): Promise<Response> => {
 
     const session = sessionFromClaims(claims, Math.floor(Date.now() / 1000))
     const res = NextResponse.redirect(new URL(tx.next ?? '/', env.serverUrl), 302)
-    clearTxCookie(res)
+    clearTxCookie(res, isSecure(env))
     // Cookie сессии портала — общим правилом (`_shared.ts::setPortalSessionCookie`):
     // раньше здесь стояла копия (признак — `res.cookies.set(SESSION_COOKIE,
     // sealSession(`), то есть правка атрибутов в одном месте не доезжала до

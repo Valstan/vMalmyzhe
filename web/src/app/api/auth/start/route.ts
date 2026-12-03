@@ -8,7 +8,7 @@ import {
   seal,
 } from '../../../../lib/auth/oidc'
 import { sanitizeNextPath } from '../../../../lib/auth/nextPath'
-import { TX_COOKIE, TX_COOKIE_PATH, authEnv, isSecure } from '../_shared'
+import { authEnv, isSecure, setTxCookie } from '../_shared'
 
 // GET /api/auth/start[?next=/путь] — начало входа через ЕСА: state (CSRF) +
 // nonce (replay) + PKCE-verifier в короткоживущей подписанной httpOnly-cookie,
@@ -30,13 +30,9 @@ export const GET = async (req: NextRequest): Promise<Response> => {
     }
 
     const res = NextResponse.redirect(buildAuthorizeUrl(env.cfg, discovery, tx), 302)
-    res.cookies.set(TX_COOKIE, seal(tx, env.secret), {
-      httpOnly: true,
-      sameSite: 'lax', // lax: cookie доедет на top-level redirect от ЕСА
-      secure: isSecure(env),
-      path: TX_COOKIE_PATH,
-      maxAge: 600,
-    })
+    // Транзакционная cookie — общим правилом (`_shared.ts::setTxCookie`): набор
+    // атрибутов один и для установки, и для гашения (промт КАРМАНА #1134).
+    setTxCookie(res, seal(tx, env.secret), isSecure(env))
     return res
   } catch (err) {
     // ЕСА недоступна (discovery упал) — портал цел, пользователь на главной

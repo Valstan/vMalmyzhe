@@ -65,7 +65,14 @@ export type EnsureOptions = {
 // спрашивать одно и то же.
 // Само правило живёт в `lib/envValue.ts::isEnvValueSet` — на портал оно одно
 // (промт КАРМАНА #1115: копия правила была ещё в `lib/auth/esa.ts` и в трёх
-// маршрутах входа).
+// маршрутах входа; промт КАРМАНА #1134: ещё и в маршруте доставки —
+// `lib/ingestKeys.ts`).
+//
+// ⚠️ И bootstrap-конфиг клиента (токен и адрес комнаты) спрашивается ТЕМ ЖЕ
+// правилом: пробельное значение — «не задано». Прежде спрашивалось «по факту
+// наличия» (`!token`), то есть пробельный токен считался заданным: до-тяг шёл
+// в комнату три раза (таймаут 5 секунд на попытку) — публичный вход висел
+// около 15 секунд, а причина в журнале называла неверный факт.
 const isSet = isEnvValueSet
 
 // Момент последней безуспешной попытки по каждому имени — кулдаун (свойство 8).
@@ -115,12 +122,12 @@ export const ensureSecret = async (
   if (isSet(env[name])) return { ok: true, reason: 'already-present', ignored: [] }
 
   const token = env.SECRETS_TOKEN
-  if (!token) {
+  if (!isSet(token)) {
     console.warn(`[secrets] ${name} нет в окружении, SECRETS_TOKEN не задан`)
     return nothing('no-token')
   }
   const rawUrl = env.SECRETS_VAULT_URL
-  if (!rawUrl) {
+  if (!isSet(rawUrl)) {
     console.warn(`[secrets] ${name} нет в окружении, SECRETS_VAULT_URL не задан`)
     return nothing('no-vault-url')
   }

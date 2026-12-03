@@ -16,7 +16,60 @@ import { siteBaseUrl } from '../../../lib/site'
 // Общее для маршрутов /api/auth/*: конфиг ЕСА + секрет подписи cookie.
 // Нет секрета ЕСА → вход выключен, маршрутов «нет» (404): портал живёт без входа.
 export const TX_COOKIE = 'vm_oidc_tx'
-export const TX_COOKIE_PATH = '/api/auth'
+
+/** Путь транзакционной cookie — только маршрутам `/api/auth/*`. */
+const TX_COOKIE_PATH = '/api/auth'
+
+/** Срок транзакционной cookie — 10 минут (диалог входа с ЕСА). */
+const TX_COOKIE_MAX_AGE_S = 600
+
+/**
+ * Атрибуты транзакционной cookie — ОДНО место (промт КАРМАНА #1134).
+ *
+ * Причина. Набор атрибутов был написан ДВАЖДЫ: в `api/auth/start/route.ts`
+ * (установка) и в `api/auth/_shared.ts` (гашение) — копия копии. И копия была
+ * неверной: гашение забыло `Secure`.
+ *
+ * Что это значило на живом сайте. Транзакционная cookie (`state`, `nonce`,
+ * PKCE-verifier) ставится с `Secure` — на проде схема HTTPS. Гашение шло без
+ * него, а по RFC 6265bis (§5.6, модель хранения) **небезопасная cookie не
+ * перезаписывает безопасную**: если в хранилище есть cookie с тем же именем,
+ * доменом и путём, а у новой флаг secure-only снят, а у старой установлен, то
+ * новую cookie браузер ИГНОРИРУЕТ целиком. То есть удаление не удаляло:
+ * подписанная транзакция жила в браузере до конца своего срока (10 минут)
+ * вместо того, чтобы исчезнуть сразу.
+ *
+ * Ровно эту граблю проект уже знает для сессии жителя: `clearSessionCookie`
+ * перезаписывает cookie полным набором атрибутов, а не «удаляет» её. Здесь
+ * то же самое — и набор берётся из одного места для установки и для гашения,
+ * чтобы браузер сопоставлял cookie по тем же признакам.
+ *
+ * `secure` — не константа: на проде схема HTTPS, а на локальной разработке
+ * http. Решает его `isSecure` (по redirect_uri клиента ЕСА) — тот же признак,
+ * по которому cookie и была поставлена.
+ */
+const txCookieAttrs = (secure: boolean) => ({
+  httpOnly: true,
+  sameSite: 'lax' as const,
+  secure,
+  path: TX_COOKIE_PATH,
+})
+
+/** Поставить транзакционную cookie (диалог входа с ЕСА). */
+export const setTxCookie = (res: NextResponse, value: string, secure: boolean): void => {
+  res.cookies.set(TX_COOKIE, value, { ...txCookieAttrs(secure), maxAge: TX_COOKIE_MAX_AGE_S })
+}
+
+/**
+ * Гасить транзакционную cookie — перезаписью с тем же набором атрибутов.
+ *
+ * ⚠️ Именно перезаписью, а не «удалением»: `res.cookies.delete()` и
+ * `cookies.set(…, { maxAge: 0 })` без `Secure` браузер отвергнет (см. причину
+ * выше) — и транзакция останется в браузере.
+ */
+export const clearTxCookie = (res: NextResponse, secure: boolean): void => {
+  res.cookies.set(TX_COOKIE, '', { ...txCookieAttrs(secure), maxAge: 0 })
+}
 
 export type AuthEnv = { cfg: EsaConfig; secret: string; serverUrl: string }
 
@@ -60,10 +113,6 @@ export const authEnv = async (fallbackOrigin: string): Promise<AuthEnv | null> =
 }
 
 export const isSecure = (env: AuthEnv): boolean => env.cfg.redirectUri.startsWith('https://')
-
-export const clearTxCookie = (res: NextResponse): void => {
-  res.cookies.set(TX_COOKIE, '', { path: TX_COOKIE_PATH, maxAge: 0 })
-}
 
 // Гасим сессию: `__Host-` — явной перезаписью с теми же атрибутами, что при
 // установке. `.delete()` фреймворка без `Secure` браузер отвергнет, и сессия

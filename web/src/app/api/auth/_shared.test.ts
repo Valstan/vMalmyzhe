@@ -76,3 +76,29 @@ describe('правило «секрет подписи сессии портал
     expect(offenders.map(relative)).toEqual([])
   })
 })
+
+// «Транзакционная cookie портала» — ОДНО место (промт КАРМАНА #1134).
+//
+// Причина. Набор атрибутов транзакционной cookie `vm_oidc_tx` был написан
+// ДВАЖДЫ: в `api/auth/start/route.ts` (установка) и в `api/auth/_shared.ts`
+// (гашение) — копия копии. И копия была неверной: гашение забыло `Secure`, а
+// по RFC 6265bis небезопасная cookie не перезаписывает безопасную, то есть
+// браузер ИГНОРИРОВАЛ удаление и подписанная транзакция (state, nonce,
+// PKCE-verifier) жила в браузере до конца своего срока.
+//
+// Ровно эту граблю проект уже знает для сессии жителя: `clearSessionCookie`
+// перезаписывает cookie полным набором атрибутов. Теперь оба правила —
+// установка и гашение — берут набор атрибутов из одного места.
+//
+// Признак копии — прямой вызов `res.cookies.set(TX_COOKIE`. Своё место —
+// `_shared.ts`.
+const TX_COOKIE_MARKER = 'res.cookies.set(TX_COOKIE'
+
+describe('правило «транзакционная cookie портала» — одно место', () => {
+  it('ставится и гасится в одном месте, а не в двух', () => {
+    const offenders = collectSources(srcDir).filter((file) =>
+      readFileSync(file, 'utf8').includes(TX_COOKIE_MARKER),
+    )
+    expect(offenders.map(relative)).toEqual(['app/api/auth/_shared.ts'])
+  })
+})

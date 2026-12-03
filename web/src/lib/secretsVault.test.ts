@@ -146,6 +146,33 @@ describe('ensureSecret — отказы и повторы', () => {
     expect(fetchImpl).not.toHaveBeenCalled()
   })
 
+  it('пробельный токен — «не задан»: до-тяга нет, причина — no-token', async () => {
+    // Причина (промт КАРМАНА #1134). Токен читался по факту наличия (`!token`),
+    // а канон проекта (lib/envValue.ts) — пустое или ПРОБЕЛЬНОЕ значение «не
+    // задано». Пробельный токен считался заданным: до-тяг шёл в комнату три
+    // раза (таймаут 5 секунд на попытку) — то есть публичный вход висел около
+    // 15 секунд, и причина в журнале была неверной («до-тяг не удался» вместо
+    // «токен не задан»).
+    const env = { ...base(), SECRETS_TOKEN: '   ' }
+    const fetchImpl = vi.fn()
+    const r = await ensureSecret(NAME, { env, fetchImpl: fetchImpl as unknown as typeof fetch })
+
+    expect(r.reason).toBe('no-token')
+    expect(fetchImpl).not.toHaveBeenCalled()
+  })
+
+  it('пробельный адрес комнаты — «не задан»: причина — no-vault-url', async () => {
+    // Тот же класс для адреса: пробельное значение — не адрес. Причина в
+    // журнале тоже называет свой факт: «не задан», а не «не разбирается».
+    const env = { ...base(), SECRETS_VAULT_URL: '   ' }
+    const fetchImpl = vi.fn()
+    const r = await ensureSecret(NAME, { env, fetchImpl: fetchImpl as unknown as typeof fetch })
+
+    expect(r.reason).toBe('no-vault-url')
+    expect(fetchImpl).not.toHaveBeenCalled()
+    expect(console.warn).toHaveBeenCalledWith(expect.stringContaining('SECRETS_VAULT_URL не задан'))
+  })
+
   it('сетевой сбой → ровно 3 попытки, потом fetch-failed', async () => {
     const fetchImpl = vi.fn(async () => {
       throw new Error('ECONNREFUSED')
