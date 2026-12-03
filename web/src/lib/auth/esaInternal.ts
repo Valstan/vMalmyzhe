@@ -86,12 +86,28 @@ const esaInternalToken = (): string => (process.env.ESA_INTERNAL_TOKEN || '').tr
 // ломало вход на другой (портал искал бы не ту cookie и не узнал бы
 // посетителя). Теперь обе стороны читают каноническое имя первым, а второе
 // оставлено как запасное.
-export const esaSessionCookieName = (): string =>
-  (
-    process.env.ESA_SESSION_COOKIE ||
-    process.env.ESA_SESSION_COOKIE_NAME ||
-    'setka_session'
-  ).trim() || 'setka_session'
+//
+// Правило — ОДНО на обе стороны границы (сервис ЕСА: app/config.py::_env):
+// берётся ПЕРВАЯ непустая (не пробельная) переменная из списка, иначе
+// дефолт. Пробельная — как «не задана».
+//
+// Почему это важно именно здесь. Cookie сессии ЕСА портал СТАВИТ по имени из
+// ответа сервиса (app/api/auth/password/route.ts), а ЧИТАЕТ — по правилу ниже.
+// Пока правила различались, человек входил и тут же терял сессию, молча: сервис
+// ставил cookie «legacy_name», а портал искал «setka_session» (пробельное
+// значение канонической переменной портал считал «заданным» и уходил в
+// дефолт, минуя запасное имя). Расхождение было не видно нигде, кроме этого
+// места — поэтому оно и живёт в одном правиле, а не в двух.
+const SESSION_COOKIE_ENV_NAMES = ['ESA_SESSION_COOKIE', 'ESA_SESSION_COOKIE_NAME'] as const
+const DEFAULT_SESSION_COOKIE_NAME = 'setka_session'
+
+export const esaSessionCookieName = (): string => {
+  for (const name of SESSION_COOKIE_ENV_NAMES) {
+    const value = (process.env[name] || '').trim()
+    if (value) return value
+  }
+  return DEFAULT_SESSION_COOKIE_NAME
+}
 
 // Код отказа по HTTP-статусу: сервис отвечает `detail` текстом, а машинный
 // код причины (если он есть в теле) — приоритетнее.

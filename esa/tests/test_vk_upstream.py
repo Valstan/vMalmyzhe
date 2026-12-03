@@ -7,10 +7,15 @@
 
 from __future__ import annotations
 
+import pytest
+
 from app.config import get_default_landing
 from app.oidc.vk_upstream import (
     OAUTH_STATE_TTL,
+    VkUpstreamError,
     absolutize_next,
+    exchange_vk_code,
+    fetch_vk_user,
     safe_next,
     sign_oauth_state,
     verify_oauth_state,
@@ -84,3 +89,73 @@ def test_forged_state_blob_is_rejected():
     blob = sign_oauth_state({"st": "state", "cv": "verifier"}, _now=1_000.0)
     body, sig = blob.split(".")
     assert verify_oauth_state(f"{body}.{'A' * len(sig)}", _now=1_000.0) is None
+
+
+# ---------------------------------------------------------------------------
+# Ответы ВК: не-объект и не-JSON — читаемая ошибка, а не 500
+# ---------------------------------------------------------------------------
+
+
+class _FakeResponse:
+    """Ответ ВК: ``status_code`` и ``json()`` (как у httpx)."""
+
+    def __init__(self, payload, status_code: int = 200):
+        self._payload = payload
+        self.status_code = status_code
+
+    def json(self):
+        if isinstance(self._payload, Exception):
+            raise self._payload
+        return self._payload
+
+
+class _FakeClient:
+    """Клиент-однодневка: отдаёт заранее заданный ответ."""
+
+    def __init__(self, payload, status_code: int = 200):
+        self._response = _FakeResponse(payload, status_code)
+
+    async def post(self, *args, **kwargs):
+        return self._response
+
+
+async def test_vk_profile_that_is_not_an_object_is_a_readable_error():
+    """ВК ответил не объектом — читаемая ошибка, а не 500 на входе.
+
+    Причина (промт КАРМАНА #1031). Ответ разбирался как объект без проверки:
+    ``body.get(...)`` на не-объекте (список, строка) давал ``AttributeError``.
+    Ловил его только маршрут ``/auth/vk/callback``, а он ловит
+    ``VkUpstreamError`` — то есть человек, который только что правильно
+    нажал «Войти через ВК», получал «сервер сломался» вместо входа. Тот же
+    класс, что закрыт в промте КАРМАНА #911 для гонки входа.
+    """
+    with pytest.raises(VkUpstreamError):
+        await fetch_vk_user("token", client=_FakeClient(["не объект"]))
+
+
+async def test_vk_profile_that_is_not_json_names_the_http_status():
+    """Ответ не-JSON: «недоступен» — неправда, сервис-то ответил.
+
+    Ошибка обязана называть свой факт: транспорт не прошёл — «недоступен»;
+    ответ пришёл, но разобрать его нельзя — HTTP-статус. Иначе разбор
+    вклада в журнал ведёт не туда.
+    """
+    with pytest.raises(VkUpstreamError) as exc:
+        await fetch_vk_user("token", client=_FakeClient(ValueError("не JSON"), status_code=502))
+
+    message = str(exc.value)
+    assert "недоступен" not in message
+    assert "502" in message
+
+
+async def test_vk_token_answer_that_is_not_an_object_is_a_readable_error():
+    """Тот же край на обмене кода: читаемая ошибка вместо необработанного."""
+    with pytest.raises(VkUpstreamError):
+        await exchange_vk_code(
+            code="code",
+            device_id="device",
+            state="state",
+            code_verifier="verifier",
+            client=_FakeClient(["не объект"]),
+        )
+

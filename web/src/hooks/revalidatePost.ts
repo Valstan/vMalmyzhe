@@ -13,10 +13,17 @@ import { safeRevalidatePath } from '../lib/safeRevalidate'
 // правка в одной копии не доезжала в другую, то есть новый адрес ленты можно
 // было забыть сбросить (и портал показывал разное содержимое по разным
 // адресам одной ленты). Теперь список один, а сканер копий следит за ним.
+//
+// Промт КАРМАНА #1031: список адресов в правиле — один, а вот строка журнала
+// ниже осталась копией, написанной руками, — и она УЖЕ разошлась с правилом:
+// адресов в правиле шесть, а в строке было пять (потерялся
+// `/news/section/[slug]/page/[n]`). То есть правку починили в одной копии
+// (revalidatePortal.ts — там строка уже собирается из FEED_PATHS), а вторая
+// копия осталась и разъехалась с правилом: ровно тот класс, который и лечится
+// переносом в одно место. Теперь строка журнала собирается из FEED_PATHS —
+// отстать от правила она уже не может.
 const revalidatePostPaths = (payload: { logger: { info: (m: string) => void } }) => {
-  payload.logger.info(
-    '[revalidate] posts → /news, /news/[slug], /news/page/[n], /news/section/[slug], /',
-  )
+  payload.logger.info(`[revalidate] posts → ${FEED_PATHS.join(', ')}`)
   for (const path of FEED_PATHS) safeRevalidatePath(path, 'page')
 }
 
