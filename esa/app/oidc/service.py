@@ -177,6 +177,40 @@ def check_code_row_values(code_challenge: Optional[str], nonce: Optional[str]) -
 
 
 # ---------------------------------------------------------------------------
+# Граница значений, которые приходят на token-эндпоинт извне
+# ---------------------------------------------------------------------------
+#
+# Причина (промт КАРМАНА #928). ``code_verifier`` приходит ИЗВНЕ (публичный
+# ``POST /oidc/token``), а S256-хэш по RFC 7636 считается от ASCII-представления
+# verifier'а: ``create_s256_code_challenge`` кодирует строку в ASCII. Не-ASCII
+# символ (кириллица, эмодзи) даёт ``UnicodeEncodeError`` — и исключение уходило
+# наружу, потому что маршрут ловит только ``OidcError``. То есть мусорный
+# параметр уводил ПУБЛИЧНЫЙ эндпоинт в 500 вместо отказа по существу.
+#
+# Тот же класс, что закрыт для ``code_challenge``/``nonce`` (промт КАРМАНА
+# #789): значение извне проверяется на границе, а не роняет сервис.
+#
+# Проверяем ТОЛЬКО то, что ломает сервис (не-ASCII). Длину и алфавит RFC 7636
+# не режем: живые клиенты (trener, Сабантуй, Казанская, портал) присылают
+# verifier'ы короче 43 символов, и отказ по длине сломал бы вход. Отказ по
+# существу тот же, что при несовпадении хэшей (``invalid_grant``) — снаружи не
+# видно, чем именно verifier неугоден.
+
+
+def check_code_verifier(code_verifier: Optional[str]) -> str:
+    """Проверить ``code_verifier`` и вернить пригодную строку.
+
+    Одно место на сервис: значение приходит извне, а хэш считается от
+    ASCII-представления строки.
+    """
+    if not code_verifier:
+        raise OidcError("invalid_grant", "code_verifier required")
+    if not code_verifier.isascii():
+        raise OidcError("invalid_grant", "PKCE verification failed")
+    return code_verifier
+
+
+# ---------------------------------------------------------------------------
 # Свежесть аутентификации: prompt и max_age (OIDC Core §3.1.2.1)
 # ---------------------------------------------------------------------------
 #
@@ -503,9 +537,10 @@ async def exchange_code(
         raise OidcError("invalid_grant", "redirect_uri mismatch")
 
     if row.code_challenge:
-        if not code_verifier:
-            raise OidcError("invalid_grant", "code_verifier required")
-        if create_s256_code_challenge(code_verifier) != row.code_challenge:
+        # Граница значения извне: не-ASCII verifier ронял эндпоинт в 500
+        # (промт КАРМАНА #928) — проверяем ДО вычисления S256-хэша.
+        verifier = check_code_verifier(code_verifier)
+        if create_s256_code_challenge(verifier) != row.code_challenge:
             raise OidcError("invalid_grant", "PKCE verification failed")
     elif not client.is_confidential:
         raise OidcError("invalid_grant", "PKCE required for public client")

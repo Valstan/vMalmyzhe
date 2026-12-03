@@ -3,6 +3,7 @@ import type { MetadataRoute } from 'next'
 import { getPayload } from 'payload'
 
 import { readAllPublished } from '../lib/machineFeeds'
+import { readSections } from '../lib/sections'
 import { SITE_URL } from '../lib/site'
 import config from '../payload.config'
 
@@ -44,8 +45,11 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       }
     }
 
-    // Рубрики (без версий/_status — фильтр не нужен).
-    const sections = await readAllPublished<Doc>(payload, 'sections')
+    // Рубрики (без версий/_status — фильтр не нужен). Чтение рубрик — одно
+    // место на проект (lib/sections.ts, промт КАРМАНА #928): раньше карта
+    // читала коллекцию рубрик своей копией (readAllPublished), а сайт и
+    // llms.txt — ещё двумя.
+    const sections = await readSections(payload)
     for (const doc of sections) {
       if (!doc.slug) continue
       entries.push({

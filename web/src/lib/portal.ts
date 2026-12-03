@@ -3,19 +3,14 @@ import { getPayload, type Where } from 'payload'
 
 import { degraded, withRetry } from './withRetry'
 import { postsSearchWhere } from './likePattern'
+import { readSections, type SectionDoc } from './sections'
 
 // Данные портала (M1): рубрики, активные баннеры, выборки постов.
 // Все функции мягко деградируют ([]/null) — сбой одной секции не роняет страницу
 // (паттерн withRetry, см. комментарий в withRetry.ts). Detail-выборка поста —
 // в PostView (там сбой должен кидать, а не давать ложный 404).
 
-export type SectionDoc = {
-  id: number
-  title?: string | null
-  slug?: string | null
-  description?: string | null
-  order?: number | null
-}
+export type { SectionDoc }
 
 export type MediaDoc = {
   id?: string | number
@@ -67,14 +62,11 @@ export async function getSections(): Promise<SectionDoc[]> {
   try {
     return await withRetry(async () => {
       const payload = await getPayload({ config })
-      const res = await payload.find({
-        collection: 'sections',
-        sort: 'order',
-        depth: 0,
-        limit: 50,
-        pagination: false,
-      })
-      return res.docs as SectionDoc[]
+      // Чтение рубрик — одно место на проект (lib/sections.ts, промт КАРМАНА
+      // #928): коллекция читается ЦЕЛИКОМ, постранично. Раньше здесь стояло
+      // `limit: 50, pagination: false` — то есть молчаливое обрезание: рубрики
+      // за пределом просто исчезали из меню, без единой ошибки.
+      return readSections(payload, 'order')
     })
   } catch (err) {
     return degraded('portal/getSections', [], err)

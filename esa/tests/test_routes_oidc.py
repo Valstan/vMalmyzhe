@@ -11,8 +11,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import pytest
 from authlib.oauth2.rfc7636 import create_s256_code_challenge
+from httpx import ASGITransport, AsyncClient
 
 from app.auth import session_cookie_name
+from app.main import create_app
 
 REDIRECT = "https://client.example/cb"
 
@@ -392,6 +394,47 @@ async def test_token_refresh_grant_rotates(client, make_user, make_oauth_client)
     )
     assert resp.status_code == 200
     assert resp.json()["refresh_token"] != refresh
+
+
+async def test_token_non_ascii_code_verifier_is_refusal_not_500(
+    db, make_user, make_oauth_client
+):
+    """Не-ASCII code_verifier — отказ по существу (400), а не 500.
+
+    Причина (промт КАРМАНА #928). ``code_verifier`` приходит ИЗВНЕ (публичный
+    ``POST /oidc/token``), а S256-хэш по RFC 7636 считается от ASCII-представления
+    verifier'а: не-ASCII символ даёт ``UnicodeEncodeError`` прямо в
+    ``create_s256_code_challenge``. Раньше исключение не ловилось, и публичный
+    token-эндпоинт отвечал 500 вместо отказа ``invalid_grant`` — то есть мусорный
+    параметр уводил живой эндпоинт в падение, а не в отказ по существу.
+
+    Тот же класс, что закрыт для ``code_challenge``/``nonce`` (промт КАРМАНА #789):
+    значение извне проверяется на границе, а не роняет сервис.
+
+    Клиент — с ``raise_app_exceptions=False``: иначе тест упал бы на само
+    исключении, а здесь важно увидеть ОТВЕТ сервиса (500 до правки, 400 после).
+    """
+    await make_user()
+    await make_oauth_client(client_id="client-a", redirect_uris=[REDIRECT])
+    app = create_app()
+    transport = ASGITransport(app=app, client=("127.0.0.1", 5555), raise_app_exceptions=False)
+    async with AsyncClient(transport=transport, base_url="https://testserver") as http:
+        await http.post("/api/auth/login", json={"login": "user1", "password": "secret-pass"})
+        code = await _authorize(http)
+
+        resp = await http.post(
+            "/oidc/token",
+            data={
+                "grant_type": "authorization_code",
+                "code": code,
+                "redirect_uri": REDIRECT,
+                "client_id": "client-a",
+                "code_verifier": "верификатор",
+            },
+        )
+
+    assert resp.status_code == 400, resp.text
+    assert resp.json()["error"] == "invalid_grant"
 
 
 # ---------------------------------------------------------------------------
