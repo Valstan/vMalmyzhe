@@ -85,15 +85,18 @@ lint/typecheck/deadcode — зелёные. `pnpm build` веба и живой 
 header-injection/open-redirect в `redirect_uri` ЕСА **не подтвердилась**;
 `Intl.DateTimeFormat('en-US', {timeZone:'Europe/Moscow'})` даёт корректные month/day — гипотеза
 про `postDateIso` **не подтвердилась**.
-Прод-состояние: PR **#211** открыт (ветка `refactor/garbage-input-and-shared-rules`, от `origin/main`
-`338d367`). Разбор — `docs/brain/sessions/2026-12-03-prompt-928-safe-maintenance.md`; письмо Мозгу —
+Прод-состояние: PR **#211** слит (squash `09de58a`, 03.12 02:58 UTC). CI на PR — **зелёный**
+(`gates`: gitleaks, lint, typecheck, **405** тест, deadcode, pytest ЕСА **238**); после мержа на
+`main` — **CI success**, **Deploy to production success**, **Deploy ESA to production success**.
+Ветка `refactor/garbage-input-and-shared-rules` снесена локально и на origin, `main`
+синхронизирован с `origin/main` (`09de58a`), дерево чистое. Разбор —
+`docs/brain/sessions/2026-12-03-prompt-928-safe-maintenance.md`; письмо Мозгу —
 `mailbox/to-brain/2026-12-03-pkce-non-ascii-and-one-place-for-collection-reads.md`.
 **Промт в КАРМАНе не заархивирован** — токена раздела (`PROMPTS_TOKEN_VMALMYZHE`) в окружении нет
 (и инструмента доступа к комнате тоже); выполнение подтверждается слитым PR (пометка
 «Промт КАРМАНА #928» в теле PR).
-**Что дальше:** дождаться CI на PR #211 и слить его; факты мержа (CI, авто-деплой, снос ветки) —
-в нитку handoff отдельным документационным PR, как по #911 (#209, #210). Следующий промт принимать
-от свежего `origin/main` по `docs/brain/INTAKE.md` (разбор — в `docs/brain/sessions/`, правка
+**Что дальше:** тема #928 закрыта PR **#211**. Следующий промт принимать от свежего `origin/main`
+(`09de58a`) по `docs/brain/INTAKE.md` (разбор — в `docs/brain/sessions/`, правка
 `docs/brain/LENS.md` — тем же PR). Владельцу на решение (из прошлых промтов, без изменений): (1)
 хук `afterDelete` на коллекции `media` (защита картинок в тексте при удалении файла из админки
 Payload); (2) уникальный индекс `posts.slug`; (3) диета файла памяти (мандат Мозга от 30.11,
