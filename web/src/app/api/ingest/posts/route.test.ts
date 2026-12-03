@@ -488,6 +488,29 @@ describe('POST /api/ingest/posts', () => {
     expect(json.warnings.join()).toContain('publish ignored')
   })
 
+  it('пробельный ключ доставки — «не задан»: 503, а не поиск ключа (401)', async () => {
+    // Причина (промт КАРМАНА #1134). «Значение задано?» спрашивалось здесь
+    // своими словами («значение есть»), а канон проекта (lib/envValue.ts) —
+    // пустое или ПРОБЕЛЬНОЕ значение «не задано». Пробельный ключ доставки
+    // считался настроенным: маршрут отвечал 401 («нет ключа») вместо 503
+    // («доставка не настроена»), то есть искал ключ там, где его нет.
+    //
+    // Само правило «значение задано» для обоих ключей проверяется у модуля
+    // (lib/ingestKeys.test.ts) — там видно и пробельное значение.
+    vi.stubEnv('GATEWAY_KEY_VMALMYZHE', '   ')
+
+    const res = await POST(
+      new Request('https://portal.example/api/ingest/posts', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-gateway-key': '   ' },
+        body: JSON.stringify(validPost),
+      }),
+    )
+
+    expect(res.status).toBe(503)
+    expect(create).not.toHaveBeenCalled()
+  })
+
   it('файл, на который ссылается только ТЕКСТ чужого поста, не удаляется', async () => {
     // Причина (промт КАРМАНА #875 и #895). Правило «список картинок поста —
     // целое» (#492, #526) живёт в плане доставки, но на стороне ОСВОБОЖДЕНИЯ
@@ -674,5 +697,31 @@ describe('удаление файла картинки — одно место �
       .filter((entry) => entry.count > 0)
 
     expect(places).toEqual([{ file: 'app/api/ingest/posts/route.ts', count: 1 }])
+  })
+})
+
+// Секреты конвейера доставки — ОДНО место на портал (промт КАРМАНА #1134).
+//
+// Причина. Правило «значение задано?» спрашивалось в маршруте доставки своими
+// словами («значение есть»), а канон проекта (`lib/envValue.ts`) — пустое или
+// ПРОБЕЛЬНОЕ значение «не задано». Пробельный ключ публикации считался
+// рабочим, то есть право публикации обходилось ключом из одних пробелов.
+//
+// Теперь чтение обоих ключей живёт в `lib/ingestKeys.ts` (и спрашивает
+// канон), а маршрут берёт значение оттуда. Признак копии — прямой read
+// `process.env.<КЛЮЧ>`: своим местом остаётся одно.
+const INGEST_SECRET_MARKERS = [
+  'process.env.GATEWAY_KEY_VMALMYZHE',
+  'process.env.INGEST_PUBLISH_KEY',
+]
+
+describe('правило «секреты доставки читаются в одном месте» — одно место', () => {
+  it('прямой read ключей доставки — только в своём месте', () => {
+    const offenders = collectSources(srcDir).filter((file) => {
+      const code = codeOf(file)
+      return INGEST_SECRET_MARKERS.some((marker) => code.includes(marker))
+    })
+
+    expect(offenders.map(relative)).toEqual(['lib/ingestKeys.ts'])
   })
 })

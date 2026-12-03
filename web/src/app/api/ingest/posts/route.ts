@@ -18,6 +18,7 @@ import {
   type IncomingVideo,
 } from '../../../../lib/ingest'
 import { collectReferencedMediaIds } from '../../../../lib/mediaReferences'
+import { gatewayKey, publishKey } from '../../../../lib/ingestKeys'
 
 // Ingest-эндпойнт контент-конвейера (M0, news-portal-concept §3).
 // Сарафан (шлюз #062) присылает пост из ВК «Малмыж-Инфо» POST'ом; сайт в ВК
@@ -72,15 +73,18 @@ const DEDUP_WINDOW_DAYS = 7
 const DEDUP_SCAN_LIMIT = 200
 
 // Право публиковать — отдельный секрет, не тот, которым авторизуется доставка.
+// Чтение обоих ключей — ОДНО место (`lib/ingestKeys.ts`): правило «значение
+// задано» там общее с проектом (промт КАРМАНА #1134), то есть пробельное
+// значение — «не задано».
 const mayPublish = (request: Request): boolean =>
-  secretMatches(request.headers.get('x-publish-key') ?? '', process.env.INGEST_PUBLISH_KEY)
+  secretMatches(request.headers.get('x-publish-key') ?? '', publishKey())
 
-const isAuthorized = (request: Request): boolean => {
+const isAuthorized = (request: Request, expected: string): boolean => {
   const given =
     request.headers.get('x-gateway-key') ??
     request.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ??
     ''
-  return secretMatches(given, process.env.GATEWAY_KEY_VMALMYZHE)
+  return secretMatches(given, expected)
 }
 
 // Медиа, на которые ещё кто-то ссылается: пост (обложка, галерея и картинки
@@ -111,10 +115,14 @@ const deleteMediaQuietly = async (
 }
 
 export async function POST(request: Request): Promise<NextResponse> {
-  if (!process.env.GATEWAY_KEY_VMALMYZHE) {
+  // Ключ доставки — по общему правилу «значение задано» (lib/ingestKeys.ts):
+  // пустое или пробельное значение — «не задано», то есть доставка не
+  // настроена (503), а не «ищи ключ» (401).
+  const expected = gatewayKey()
+  if (!expected) {
     return NextResponse.json({ error: 'ingest is not configured' }, { status: 503 })
   }
-  if (!isAuthorized(request)) {
+  if (!isAuthorized(request, expected)) {
     return NextResponse.json({ error: 'unauthorized' }, { status: 401 })
   }
 
