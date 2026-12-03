@@ -42,6 +42,36 @@ describe('ensureSecret — норма', () => {
     expect(url).toBe(`https://vault.example/api/secrets?key=${NAME}`)
   })
 
+  it('пустое значение в окружении — «не задано»: секрет тянется из комнаты', async () => {
+    // Причина (промт КАРМАНА #1096). Правило «значение задано» было написано
+    // в этой функции ДВАЖДЫ и по-разному: «уже на месте» — по факту наличия
+    // (`env[name]`), а «локальное сильнее пришедшего» — по факту определённости
+    // (`env[key] !== undefined`). Пустое значение (переменная объявлена, но
+    // значения нет — обычное дело в prod-env) проходило первую проверку
+    // («значения нет → тянем») и проваливало вторую («systemd сильнее → не
+    // трогаем»): результат до-тяга ОТБРАСЫВАЛИ, а причину отказа называли
+    // «not-in-room» — хотя комната значение вернула. Итог: вход в портал
+    // оставался выключенным, и единственный след — вводящая в заблуждение
+    // строка в журнале.
+    //
+    // Канон проекта: пустое или пробельное значение — «не задано»
+    // (esa/app/config.py::_env — так же читается и имя сессионной cookie).
+    const env = { ...base(), [NAME]: '' }
+    const fetchImpl = vi.fn(async (_url: string) => okResponse({ [NAME]: 'from-room' }))
+    const r = await ensureSecret(NAME, { env, fetchImpl: fetchImpl as unknown as typeof fetch })
+    expect(r.ok).toBe(true)
+    expect(r.reason).toBe('pulled')
+    expect(env[NAME]).toBe('from-room')
+  })
+
+  it('пробельное значение в окружении — тоже «не задано»', async () => {
+    const env = { ...base(), [NAME]: '   ' }
+    const fetchImpl = vi.fn(async (_url: string) => okResponse({ [NAME]: 'from-room' }))
+    const r = await ensureSecret(NAME, { env, fetchImpl: fetchImpl as unknown as typeof fetch })
+    expect(r.ok).toBe(true)
+    expect(env[NAME]).toBe('from-room')
+  })
+
   it('полный адрес метода в SECRETS_VAULT_URL не удваивается', async () => {
     const env = { ...base(), SECRETS_VAULT_URL: 'https://vault.example/api/secrets' }
     const fetchImpl = vi.fn(async (_url: string) => okResponse({ [NAME]: 'v' }))

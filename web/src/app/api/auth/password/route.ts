@@ -52,7 +52,24 @@ export const POST = async (req: NextRequest): Promise<Response> => {
   // (промт КАРМАНА #725).
   const serverUrl = siteBaseUrl(req.nextUrl.origin)
 
-  const form = await req.formData()
+  // Тело запроса — form (страница входа шлёт обычной формой). Тело НЕ form
+  // (JSON от робота или от кривого клиента) → `formData()` бросает, и
+  // исключение уходило наружу: публичный вход отвечал 500. Отказ должен
+  // называть свой факт и вести человека на страницу входа — тот же класс,
+  // что закрыт в соседнем маршруте (api/auth/vk-return: «отказ — редирект на
+  // страницу входа, а не 500»). Текст отказа — общий (lib/auth/errors.ts):
+  // «Проверьте логин и пароль.»
+  let form: FormData
+  try {
+    form = await req.formData()
+  } catch (err) {
+    console.error(
+      '[auth/password] тело запроса не разобрано как form:',
+      err instanceof Error ? err.message : err,
+    )
+    return NextResponse.redirect(new URL('/login?error=invalid_request', serverUrl), 303)
+  }
+
   const mode = form.get('mode') === 'register' ? 'register' : 'login'
   const login = String(form.get('login') ?? '').trim()
   const password = String(form.get('password') ?? '')
