@@ -51,3 +51,28 @@ describe('правило «поставить сессионную cookie пор
     expect(offenders.map(relative)).toEqual(['app/api/auth/_shared.ts'])
   })
 })
+
+// «Секрет подписи сессии портала» — ОДНО место на портал.
+//
+// Причина (промт КАРМАНА #1115). Правило «взять PAYLOAD_SECRET» было
+// написано ТРИЖДЫ: в `app/api/auth/_shared.ts::authEnv`, копией в
+// `app/api/auth/password/route.ts` и копией в `app/api/auth/vk-return/route.ts`.
+// Копия копии: правка в одной копии не доезжала до другой — например, смена
+// способа чтения окружения тихо ломала бы один из входов.
+//
+// Признак копии — прямой read `process.env.PAYLOAD_SECRET`. Своё место —
+// `_shared.ts::portalSessionSecret`. `payload.config.ts` — исключение: там
+// тот же env читает сам Payload (секрет CMS), это другое правило.
+const SECRET_MARKER = 'process.env.PAYLOAD_SECRET'
+
+describe('правило «секрет подписи сессии портала» — одно место', () => {
+  it('читается в одном месте, а не в трёх копиях', () => {
+    const offenders = collectSources(srcDir).filter((file) => {
+      const rel = relative(file)
+      if (rel === 'app/api/auth/_shared.ts') return false
+      if (rel === 'payload.config.ts') return false
+      return readFileSync(file, 'utf8').includes(SECRET_MARKER)
+    })
+    expect(offenders.map(relative)).toEqual([])
+  })
+})

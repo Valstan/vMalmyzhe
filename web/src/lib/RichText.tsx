@@ -1,6 +1,8 @@
 /* eslint-disable @next/next/no-img-element */
 import React from 'react'
 
+import { safeHref } from './redirectTarget'
+
 // Минимальный серверный рендер Lexical-richText → React. Поддерживает абзацы,
 // заголовки (h2/h3), жирный/курсив/подчёркивание/зачёркивание, ссылки, списки,
 // горизонтальную черту, переносы строк, картинки внутри текста (узел `upload`,
@@ -66,8 +68,11 @@ function renderInline(children: unknown, keyPrefix: string): React.ReactNode[] {
     if (type === 'linebreak') return <br key={key} />
     if (type === 'link' || type === 'autolink') {
       const fields = (node.fields as { url?: string; newTab?: boolean } | undefined) ?? {}
-      const href = String(fields.url ?? '#')
-      const embed = vkEmbedUrl(href)
+      // Плеер ВК — правило своё и строгое (только vk.com/video…): оно и раньше
+      // разбирало адрес без схемы ('vk.com/video1_2' → 'https://vk.com/video1_2').
+      // Поэтому оно проверяется ПЕРВЫМ: результат у него всегда безопасный
+      // (хост vk.com, путь задан), и правило не должно терять это поведение.
+      const embed = vkEmbedUrl(String(fields.url ?? ''))
       if (embed) {
         return (
           <iframe
@@ -79,6 +84,18 @@ function renderInline(children: unknown, keyPrefix: string): React.ReactNode[] {
             allowFullScreen
           />
         )
+      }
+      // Остальные ссылки — по общему правилу портала (lib/redirectTarget.ts):
+      // 'javascript:…' по ссылке ВЫПОЛНЯЕТ код на нашем домене, '//чужой.дом'
+      // уводит человека с сайта. Значение приходит из редактуры, а проверка
+      // стояла только на границе доставки из ВК (lib/ingest.ts::isHttpUrl) —
+      // то есть в базу попадало всё, что ввёл редактор, и уходило в href как
+      // есть (промт КАРМАНА #1115).
+      const href = safeHref(fields.url)
+      if (!href) {
+        // Адрес непригоден — текст остаётся текстом: ссылка, по которой
+        // исполняется код, на странице новости не нужна.
+        return <React.Fragment key={key}>{renderInline(node.children, key)}</React.Fragment>
       }
       return (
         <a key={key} href={href} target={fields.newTab ? '_blank' : undefined} rel={fields.newTab ? 'noopener' : undefined}>

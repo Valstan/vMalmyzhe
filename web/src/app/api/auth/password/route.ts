@@ -6,7 +6,7 @@ import type { EsaSessionCookie } from '../../../../lib/auth/esaInternal'
 import { sanitizeNextPath } from '../../../../lib/auth/nextPath'
 import { sessionFromEsaUser } from '../../../../lib/auth/session'
 import { siteBaseUrl } from '../../../../lib/site'
-import { setPortalSessionCookie } from '../_shared'
+import { portalSessionSecret, setPortalSessionCookie } from '../_shared'
 
 // POST /api/auth/password — вход посетителя по логину и паролю, и регистрация.
 //
@@ -127,7 +127,7 @@ export const POST = async (req: NextRequest): Promise<Response> => {
   }
 
   const { user, session } = result.value
-  const secret = process.env.PAYLOAD_SECRET
+  const secret = portalSessionSecret()
   if (!secret) {
     console.error('[auth/password] нет PAYLOAD_SECRET — сессию портала не записать')
     return fail('unavailable')

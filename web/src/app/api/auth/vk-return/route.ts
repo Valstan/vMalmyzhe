@@ -5,7 +5,7 @@ import { esaMe, esaSessionCookieName } from '../../../../lib/auth/esaInternal'
 import { sanitizeNextPath } from '../../../../lib/auth/nextPath'
 import { sessionFromEsaUser } from '../../../../lib/auth/session'
 import { siteBaseUrl } from '../../../../lib/site'
-import { setPortalSessionCookie } from '../_shared'
+import { portalSessionSecret, setPortalSessionCookie } from '../_shared'
 
 // GET /api/auth/vk-return — возврат из ВК-входа на портал.
 //
@@ -38,7 +38,7 @@ export const GET = async (req: NextRequest): Promise<Response> => {
     return NextResponse.redirect(new URL('/login?error=session', serverUrl), 303)
   }
 
-  const secret = process.env.PAYLOAD_SECRET
+  const secret = portalSessionSecret()
   if (!secret) {
     console.error('[auth/vk-return] нет PAYLOAD_SECRET — сессию портала не записать')
     return NextResponse.redirect(new URL('/login?error=unavailable', serverUrl), 303)

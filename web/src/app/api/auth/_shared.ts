@@ -9,6 +9,7 @@ import {
   SESSION_MAX_AGE_S,
   sealSession,
 } from '../../../lib/auth/session'
+import { isEnvValueSet } from '../../../lib/envValue'
 import { ensureSecret } from '../../../lib/secretsVault'
 import { siteBaseUrl } from '../../../lib/site'
 
@@ -19,6 +20,29 @@ export const TX_COOKIE_PATH = '/api/auth'
 
 export type AuthEnv = { cfg: EsaConfig; secret: string; serverUrl: string }
 
+/**
+ * Секрет подписи сессии портала — ОДНО место на портал.
+ *
+ * Причина (промт КАРМАНА #1115). Правило «взять секрет подписи cookie
+ * портала» было написано ТРИЖДЫ: здесь (`authEnv`), копией в
+ * `api/auth/password/route.ts` и копией в `api/auth/vk-return/route.ts` —
+ * копия копии: правка в одной копии не доезжала до другой (например, смена
+ * способа чтения окружения — тихо ломала бы один из входов).
+ *
+ * «Секрет есть» — по общему правилу портала (`lib/envValue.ts`): пустое или
+ * ПРОБЕЛЬНОЕ значение — «не задано» (канон проекта). Раньше здесь стояла
+ * проверка «значение есть» (`!secret`), то есть пробельное значение
+ * считалось секретом: сессия жителя подписывалась пробелами — то есть её
+ * мог подделать кто угодно, кто знает эти пробелы.
+ *
+ * ⚠️ Значение НЕ обрезается: подпись должна совпадать байт в байт с той, чем
+ * подписаны уже выданные сессии.
+ */
+export const portalSessionSecret = (): string | null => {
+  const secret = process.env.PAYLOAD_SECRET
+  return isEnvValueSet(secret) ? secret : null
+}
+
 // Секрет ЕСА выпущен Сарафаном и живёт в комнате КАРМАНа — в prod-env его может
 // не быть вовсе (D-061, амендмент спеки 03.09). Поэтому перед чтением конфига
 // даём клиенту комнаты шанс до-тянуть значение: в норме это ноль сетевых вызовов
@@ -26,7 +50,7 @@ export type AuthEnv = { cfg: EsaConfig; secret: string; serverUrl: string }
 export const authEnv = async (fallbackOrigin: string): Promise<AuthEnv | null> => {
   await ensureSecret(ESA_SECRET_NAME)
   const cfg = getEsaConfig()
-  const secret = process.env.PAYLOAD_SECRET
+  const secret = portalSessionSecret()
   if (!cfg || !secret) return null
   // База редиректов — по общему правилу базового URL (lib/site.ts): с
   // env-переменной берётся она, без неё — origin текущего запроса. Прежде
