@@ -7,14 +7,8 @@ import {
   openTransaction,
   verifyIdToken,
 } from '../../../../lib/auth/oidc'
-import {
-  SESSION_COOKIE,
-  SESSION_COOKIE_ATTRS,
-  SESSION_MAX_AGE_S,
-  sealSession,
-  sessionFromClaims,
-} from '../../../../lib/auth/session'
-import { TX_COOKIE, authEnv, clearTxCookie } from '../_shared'
+import { sessionFromClaims } from '../../../../lib/auth/session'
+import { TX_COOKIE, authEnv, clearTxCookie, setPortalSessionCookie } from '../_shared'
 
 // GET /api/auth/callback — возврат из ЕСА: state против подписанной cookie
 // (CSRF), code → токены (PKCE-verifier + client_secret), проверка id_token
@@ -63,10 +57,11 @@ export const GET = async (req: NextRequest): Promise<Response> => {
     const session = sessionFromClaims(claims, Math.floor(Date.now() / 1000))
     const res = NextResponse.redirect(new URL(tx.next ?? '/', env.serverUrl), 302)
     clearTxCookie(res)
-    res.cookies.set(SESSION_COOKIE, sealSession(session, env.secret), {
-      ...SESSION_COOKIE_ATTRS,
-      maxAge: SESSION_MAX_AGE_S,
-    })
+    // Cookie сессии портала — общим правилом (`_shared.ts::setPortalSessionCookie`):
+    // раньше здесь стояла копия (признак — `res.cookies.set(SESSION_COOKIE,
+    // sealSession(`), то есть правка атрибутов в одном месте не доезжала до
+    // другого (промт КАРМАНА #1096).
+    setPortalSessionCookie(res, session, env.secret)
     return res
   } catch (err) {
     return fail(err instanceof Error ? err.message : String(err))

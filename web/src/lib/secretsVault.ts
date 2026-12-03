@@ -45,6 +45,25 @@ export type EnsureOptions = {
   now?: () => number
 }
 
+// Правило «значение задано» — ОДНО место (промт КАРМАНА #1096).
+//
+// Причина. Это правило было написано в этой функции ДВАЖДЫ и по-разному:
+// «значение уже на месте» — по факту наличия (`env[name]`), а «локальное
+// сильнее пришедшего» — по факту определённости (`env[key] !== undefined`).
+// Пустое значение (переменная объявлена, а значения нет — обычное дело в
+// prod-env) проходило первую проверку («значения нет → тянем из комнаты») и
+// проваливало вторую («systemd сильнее → не трогаем»): результат до-тяга
+// ОТБРАСЫВАЛИ, а причину отказа называли «not-in-room» — хотя комната значение
+// вернула. Итог: вход в портал оставался выключенным, и след в журнале вводил
+// в заблуждение.
+//
+// Канон проекта: пустое или пробельное значение — «не задано» (так же читает
+// окружение сервис ЕСА, app/config.py::_env, и имя сессионной cookie на
+// границе портал↔ЕСА). Значит, и «уже на месте», и «локальное сильнее» должны
+// спрашивать одно и то же.
+const isSet = (value: string | undefined): boolean =>
+  typeof value === 'string' && value.trim() !== ''
+
 // Момент последней безуспешной попытки по каждому имени — кулдаун (свойство 8).
 const lastAttemptAt = new Map<string, number>()
 
@@ -89,7 +108,7 @@ export const ensureSecret = async (
     console.warn(`[secrets] ${name} вне allowlist — до-тяг не выполняется`)
     return nothing('not-accepted')
   }
-  if (env[name]) return { ok: true, reason: 'already-present', ignored: [] }
+  if (isSet(env[name])) return { ok: true, reason: 'already-present', ignored: [] }
 
   const token = env.SECRETS_TOKEN
   if (!token) {
@@ -135,7 +154,7 @@ export const ensureSecret = async (
           ignored.push(key) // имена, НЕ значения (свойство 7)
           continue
         }
-        if (env[key] !== undefined) continue // systemd сильнее (свойство 3)
+        if (isSet(env[key])) continue // systemd сильнее (свойство 3)
         if (typeof value !== 'string' || !value) continue
         env[key] = value
         if (key === name) pulled = true

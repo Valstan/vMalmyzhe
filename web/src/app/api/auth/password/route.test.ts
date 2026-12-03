@@ -149,6 +149,28 @@ describe('POST /api/auth/password', () => {
     expect(location.searchParams.get('mode')).toBe('register')
   })
 
+  it('тело не form — отказ по существу (редирект на страницу входа), а не 500', async () => {
+    // Причина (промт КАРМАНА #1096). `await req.formData()` бросает на теле,
+    // которое не form (например, JSON от робота или кривого клиента), и
+    // исключение уходило наружу: публичный вход отвечал 500. Тот же класс,
+    // что закрыт в соседнем маршруте (api/auth/vk-return): отказ должен
+    // называть свой факт и вести человека на страницу входа, а не ронять
+    // сервис.
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', 'https://portal.example')
+    const req = new NextRequest('https://portal.example/api/auth/password', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ login: 'ivan', password: 'long-password' }),
+    })
+
+    const res = await POST(req)
+
+    expect(res.status).toBe(303)
+    const location = new URL(res.headers.get('location') ?? '')
+    expect(location.pathname).toBe('/login')
+    expect(location.searchParams.get('error')).toBe('invalid_request')
+  })
+
   it('без NEXT_PUBLIC_SERVER_URL успешный вход — редирект на origin запроса', async () => {
     vi.stubEnv('NEXT_PUBLIC_SERVER_URL', undefined)
     const res = await POST(post({ login: 'ivan', password: 'long-password', next: '/news' }))
