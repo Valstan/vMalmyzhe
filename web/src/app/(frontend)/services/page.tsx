@@ -19,6 +19,16 @@ export const metadata: Metadata = {
 
 export default async function ServicesPage() {
   const result = await esaServices()
+  if (!result.ok) {
+    // Отказ внутреннего API — не «каталога просто нет»: страница честно
+    // говорит, что каталог недоступен, а в журнале портала не было НИ ОДНОЙ
+    // строки. Транспортные сбои `call()` пишет сам (lib/auth/esaInternal.ts),
+    // а отказ по существу (ЕСА ответила 500, вернула неожиданное тело) —
+    // молчал: узнать о поломке можно было только глазами владельца. Тот же
+    // класс, что закрыт в esaInternal.ts («сетевой сбой попадает в журнал»),
+    // но доведён до конца не был (промт КАРМАНА #963).
+    console.error(`[services] каталог сервисов ЕСА недоступен: ${result.code} (HTTP ${result.status})`)
+  }
   const services = result.ok ? result.value : []
 
   return (

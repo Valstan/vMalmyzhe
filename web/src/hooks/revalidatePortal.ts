@@ -17,9 +17,13 @@ import { safeRevalidatePath } from '../lib/safeRevalidate'
 // Список был написан дважды — здесь и в hooks/revalidatePost.ts (копия копии);
 // теперь один (промт КАРМАНА #875).
 const revalidatePortalPaths = (payload: { logger: { info: (m: string) => void } }) => {
-  payload.logger.info(
-    '[revalidate] sections/banners → /, /news, /news/[slug], /news/page/[n], /news/section/[slug]',
-  )
+  // Список адресов — из FEED_PATHS, а не копией в строке журнала. Копия
+  // разошлась с правилом: в правиле адресов шесть, а в строке журнала было
+  // пять (потерялся `/news/section/[slug]/page/[n]`) — то есть ровно тот
+  // дефект, который закрывали в промте КАРМАНА #875 («список был написан
+  // дважды — копия копии; правка в одной копии не доезжала в другую»).
+  // Теперь список один, и строка журнала не может от него отстать.
+  payload.logger.info(`[revalidate] sections/banners → ${FEED_PATHS.join(', ')}`)
   for (const path of FEED_PATHS) safeRevalidatePath(path, 'page')
 }
 

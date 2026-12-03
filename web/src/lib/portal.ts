@@ -4,6 +4,7 @@ import { getPayload, type Where } from 'payload'
 import { degraded, withRetry } from './withRetry'
 import { postsSearchWhere } from './likePattern'
 import { readSections, type SectionDoc } from './sections'
+import { readBanners, type BannerDoc, type BannerZone } from './banners'
 
 // Данные портала (M1): рубрики, активные баннеры, выборки постов.
 // Все функции мягко деградируют ([]/null) — сбой одной секции не роняет страницу
@@ -11,6 +12,7 @@ import { readSections, type SectionDoc } from './sections'
 // в PostView (там сбой должен кидать, а не давать ложный 404).
 
 export type { SectionDoc }
+export type { BannerDoc, BannerZone }
 
 export type MediaDoc = {
   id?: string | number
@@ -30,14 +32,6 @@ export type PostListItem = {
   category?: string | null
   section?: SectionDoc | number | null
   cover?: MediaDoc | number | null
-}
-
-export type BannerDoc = {
-  id: number
-  title?: string | null
-  zone?: 'header' | 'sidebar' | 'feed' | null
-  image?: MediaDoc | number | null
-  link?: string | null
 }
 
 export const POSTS_PER_PAGE = 20
@@ -108,25 +102,17 @@ export async function getSectionMeta(slug: string): Promise<SectionDoc | null> {
 
 // Активные баннеры зоны: включены вручную И период показа охватывает «сейчас»
 // (пустая граница = не ограничено).
-export async function getBanners(zone: 'header' | 'sidebar' | 'feed'): Promise<BannerDoc[]> {
+//
+// Чтение коллекции — одно место на проект (lib/banners.ts, промт КАРМАНА #963):
+// раньше витрина читала баннеры своим запросом с молчаливым потолком `limit: 10`
+// — то есть баннеры зоны за пределом десяти просто исчезали, без единой ошибки.
+// Правило «выборка берётся целиком, постранично» (lib/pagination.ts) до
+// баннеров не доезжало.
+export async function getBanners(zone: BannerZone): Promise<BannerDoc[]> {
   try {
     return await withRetry(async () => {
       const payload = await getPayload({ config })
-      const now = new Date().toISOString()
-      const res = await payload.find({
-        collection: 'banners',
-        where: {
-          and: [
-            { zone: { equals: zone } },
-            { active: { equals: true } },
-            { or: [{ startDate: { exists: false } }, { startDate: { less_than_equal: now } }] },
-            { or: [{ endDate: { exists: false } }, { endDate: { greater_than_equal: now } }] },
-          ],
-        },
-        depth: 1,
-        limit: 10,
-      })
-      return res.docs as BannerDoc[]
+      return readBanners(payload, zone)
     })
   } catch (err) {
     return degraded('portal/getBanners', [], err)

@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 // Приём контента: POST /api/ingest/posts — доставка от шлюза ВК в портал.
@@ -615,5 +618,61 @@ describe('POST /api/ingest/posts', () => {
 
     const deletedIds = remove.mock.calls.map(([args]) => (args as { id: number }).id)
     expect(deletedIds).not.toContain(13)
+  })
+})
+
+// Правило «удалить файл картинки» — одно место на проект (промт КАРМАНА #963).
+//
+// Причина. Правило было написано ДВАЖДЫ в одном маршруте: в ветке «освобождение
+// заменённых файлов» и в ветке «доставка неполная, довезенные файлы в пост не
+// пошли». Копия копии: правка в одной ветке не доезжала до другой (например,
+// «файл удалился — предупреждение в ответе» можно было поменять в одной и
+// забыть про другую). Теперь правило одно, а сканер не даёт появиться второй
+// копии.
+
+const srcDir = fileURLToPath(new URL('../../../../', import.meta.url))
+
+/** Все исходники проекта (без тестов) — рекурсивно по дереву `src`. */
+const collectSources = (dir: string): string[] => {
+  const out: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = `${dir}/${entry.name}`
+    if (entry.isDirectory()) {
+      out.push(...collectSources(full))
+      continue
+    }
+    if (!entry.name.endsWith('.ts') && !entry.name.endsWith('.tsx')) continue
+    if (entry.name.endsWith('.test.ts') || entry.name.endsWith('.test.tsx')) continue
+    out.push(full)
+  }
+  return out
+}
+
+const relative = (file: string): string =>
+  file
+    .slice(srcDir.length)
+    .replace(/\\/g, '/')
+    .replace(/^\//, '')
+
+/** Код (без комментариев): сканер ищет правило, а не упоминание о нём. */
+const codeOf = (file: string): string =>
+  readFileSync(file, 'utf8')
+    .split(/\r?\n/)
+    .filter((line) => {
+      const trimmed = line.trim()
+      return !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*')
+    })
+    .join('\n')
+
+describe('удаление файла картинки — одно место на проект', () => {
+  it('правило удаления файла написано в проекте ровно один раз', () => {
+    const places = collectSources(srcDir)
+      .map((file) => ({
+        file: relative(file),
+        count: codeOf(file).split("delete({ collection: 'media'").length - 1,
+      }))
+      .filter((entry) => entry.count > 0)
+
+    expect(places).toEqual([{ file: 'app/api/ingest/posts/route.ts', count: 1 }])
   })
 })
