@@ -207,5 +207,7 @@ aiosqlite, штатный режим тестов сервиса) и на мок
   gitleaks, lint, typecheck, **405** тест, deadcode, pytest ЕСА **238**); после мержа на `main` —
   **CI success**, **Deploy to production success**, **Deploy ESA to production success**. Ветка
   `refactor/garbage-input-and-shared-rules` снесена локально и на origin, `main` синхронизирован
-  с `origin/main` (`09de58a`), дерево чистое.
-* **Что дальше:** следующий промт — от свежего `origin/main` (`09de58a`); тема #928 закрыта PR #211.
+  с `origin/main`, дерево чистое. Нитка в handoff закрыта док-PR **#212** (squash `9da43a9`,
+  03.12 03:03 UTC), его CI на `main` — **success**.
+* **Что дальше:** следующий промт — от свежего `origin/main` (код — `09de58a`); тема #928 закрыта
+  PR #211 и #212.

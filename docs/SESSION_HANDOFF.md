@@ -85,19 +85,21 @@ lint/typecheck/deadcode — зелёные. `pnpm build` веба и живой 
 header-injection/open-redirect в `redirect_uri` ЕСА **не подтвердилась**;
 `Intl.DateTimeFormat('en-US', {timeZone:'Europe/Moscow'})` даёт корректные month/day — гипотеза
 про `postDateIso` **не подтвердилась**.
-Прод-состояние: PR **#211** слит (squash `09de58a`, 03.12 02:58 UTC). CI на PR — **зелёный**
-(`gates`: gitleaks, lint, typecheck, **405** тест, deadcode, pytest ЕСА **238**); после мержа на
-`main` — **CI success**, **Deploy to production success**, **Deploy ESA to production success**.
-Ветка `refactor/garbage-input-and-shared-rules` снесена локально и на origin, `main`
-синхронизирован с `origin/main` (`09de58a`), дерево чистое. Разбор —
+Прод-состояние: PR **#211** слит (squash `09de58a`, 03.12 02:58 UTC) — код и документация. CI на PR —
+**зелёный** (`gates`: gitleaks, lint, typecheck, **405** тест, deadcode, pytest ЕСА **238**); после
+мержа на `main` — **CI success**, **Deploy to production success**, **Deploy ESA to production
+success**. Нитка закрыта док-PR **#212** (squash `9da43a9`, 03.12 03:03 UTC), его CI на `main` —
+**success**. Ветки `refactor/garbage-input-and-shared-rules` и `docs/prompt-928-handoff-close`
+снесены локально и на origin, дерево чистое. Точка отсчёта для следующего промта — свежий
+`origin/main` (после этого документационного PR; код — `09de58a`). Разбор —
 `docs/brain/sessions/2026-12-03-prompt-928-safe-maintenance.md`; письмо Мозгу —
 `mailbox/to-brain/2026-12-03-pkce-non-ascii-and-one-place-for-collection-reads.md`.
 **Промт в КАРМАНе не заархивирован** — токена раздела (`PROMPTS_TOKEN_VMALMYZHE`) в окружении нет
 (и инструмента доступа к комнате тоже); выполнение подтверждается слитым PR (пометка
 «Промт КАРМАНА #928» в теле PR).
-**Что дальше:** тема #928 закрыта PR **#211**. Следующий промт принимать от свежего `origin/main`
-(`09de58a`) по `docs/brain/INTAKE.md` (разбор — в `docs/brain/sessions/`, правка
-`docs/brain/LENS.md` — тем же PR). Владельцу на решение (из прошлых промтов, без изменений): (1)
+**Что дальше:** тема #928 закрыта (PR **#211** — код, PR **#212** — нитка в handoff). Следующий промт
+принимать от свежего `origin/main` по `docs/brain/INTAKE.md` (разбор — в `docs/brain/sessions/`,
+правка `docs/brain/LENS.md` — тем же PR). Владельцу на решение (из прошлых промтов, без изменений): (1)
 хук `afterDelete` на коллекции `media` (защита картинок в тексте при удалении файла из админки
 Payload); (2) уникальный индекс `posts.slug`; (3) диета файла памяти (мандат Мозга от 30.11,
 потолок ≤16 КБ).
