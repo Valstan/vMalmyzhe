@@ -103,7 +103,8 @@ CI. `pnpm build` веба и живой стенд против Postgres **не 
 typecheck, **408** тест, deadcode, pytest ЕСА); после мержа на `main` — **CI success**, **Deploy
 to production success**. Ветка `fix/silent-caps-and-drifted-copies` снесена локально и на origin,
 `main` синхронизирован с `origin/main`, дерево чистое. Точка отсчёта для следующего промта —
-свежий `origin/main` (код — `f802dd7`). Нитка закрыта док-PR **#215**. Следующий промт принимать
+свежий `origin/main` (код — `f802dd7`). Нитка закрыта док-PR **#215**; указатель разборов дополнен
+строкой #963 — док-PR **#216**. Следующий промт принимать
 от свежего `origin/main` по `docs/brain/INTAKE.md` (разбор — в `docs/brain/sessions/`, правка
 `docs/brain/LENS.md` — тем же PR). Владельцу на решение (из прошлых промтов, без изменений): (1)
 хук `afterDelete` на коллекции `media` (защита картинок в тексте при удалении файла из админки
