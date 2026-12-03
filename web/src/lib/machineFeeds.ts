@@ -1,6 +1,7 @@
 import type { Payload } from 'payload'
 
 import { PAGE_SIZE, readAllPages } from './pagination'
+import { readSections } from './sections'
 
 // Машинные каналы портала: RSS, llms.txt и карта сайта.
 //
@@ -60,13 +61,10 @@ export const readFeedPosts = async (payload: Payload): Promise<FeedPost[]> => {
 
 /** Рубрики для llms.txt. */
 export const readFeedSections = async (payload: Payload): Promise<FeedSection[]> => {
-  const res = await payload.find({
-    collection: 'sections',
-    depth: 0,
-    limit: 100,
-    pagination: false,
-  })
-  return res.docs as FeedSection[]
+  // Чтение рубрик — одно место на проект (lib/sections.ts, промт КАРМАНА #928).
+  // Раньше здесь стояло `limit: 100, pagination: false` — молчаливое обрезание
+  // рубрик (и своя копия чтения коллекции рядом с копией в lib/portal.ts).
+  return readSections(payload)
 }
 
 /**
@@ -75,12 +73,15 @@ export const readFeedSections = async (payload: Payload): Promise<FeedSection[]>
  * Сбор постранично: молчаливого обрезания быть не должно (промт КАРМАНА
  * #875). Раньше карта сайта брала `limit: 1000` с `pagination: false` — то
  * есть молча обрезалась на тысяче постов.
+ *
+ * Рубрик тут нет: их читает `lib/sections.ts` (одно место на проект, промт
+ * КАРМАНА #928) — иначе коллекцию рубрик читали три места, каждое по-своему.
  */
-export const readAllPublished = async <T>(payload: Payload, collection: 'posts' | 'pages' | 'sections'): Promise<T[]> =>
+export const readAllPublished = async <T>(payload: Payload, collection: 'posts' | 'pages'): Promise<T[]> =>
   readAllPages<T>(async (page) => {
     const res = await payload.find({
       collection,
-      where: collection === 'sections' ? undefined : { _status: { equals: 'published' } },
+      where: { _status: { equals: 'published' } },
       depth: 0,
       limit: PAGE_SIZE,
       page,
