@@ -1,7 +1,7 @@
 import config from '@payload-config'
 import { getPayload } from 'payload'
 
-import { postDateIso } from '../../lib/format'
+import { postDateIso, postVisibleDate } from '../../lib/format'
 import { extractText } from '../../lib/lexicalText'
 import { feedUnavailable, readFeedPosts, readFeedSections } from '../../lib/machineFeeds'
 import { CONTACTS, SITE_DESC, SITE_NAME, SITE_URL } from '../../lib/site'
@@ -64,7 +64,7 @@ export async function GET(): Promise<Response> {
       // по московскому времени. Раньше здесь был `slice(0, 10)` от ISO-строки,
       // то есть по-UTC, — и для вечернего поста llms.txt называл дату на
       // день раньше, чем её показывал сайт (промт КАРМАНА #554).
-      const date = postDateIso(p.date || p.publishedAt)
+      const date = postDateIso(postVisibleDate(p))
       const section =
         typeof p.section === 'object' && p.section?.title ? ` · ${p.section.title}` : ''
       const summary = extractText(p.content, SUMMARY_LIMIT)

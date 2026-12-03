@@ -13,7 +13,7 @@ import { decodeSlugParam } from '../../../lib/slugParam'
 import { degraded, withRetry } from '../../../lib/withRetry'
 import { RichText } from '../../../lib/RichText'
 import { PostGallery } from '../components/PostGallery'
-import { formatPostDate } from '../../../lib/format'
+import { formatPostDate, postVisibleDate } from '../../../lib/format'
 import type { MediaDoc, SectionDoc } from '../../../lib/portal'
 
 type PostDoc = {
@@ -76,7 +76,7 @@ export async function postMeta(slug: string): Promise<Metadata> {
         description,
         url: path,
         type: 'article',
-        publishedTime: post.date || post.publishedAt || undefined,
+        publishedTime: postVisibleDate(post) ?? undefined,
         images: cover?.url ? [{ url: cover.url }] : undefined,
       },
     }
@@ -123,7 +123,7 @@ export async function PostView({ slug }: { slug: string }) {
     // Внешний срез до 300 был no-op: копия правила, которая ничего не резала
     // (промт КАРМАНА #467).
     description: extractText(post.content) || undefined,
-    datePublished: post.date || post.publishedAt || undefined,
+    datePublished: postVisibleDate(post) ?? undefined,
     dateModified: post.updatedAt || undefined,
     image: cover?.url ? [`${SITE_URL}${cover.url}`] : undefined,
     articleSection: section?.title || undefined,
@@ -150,7 +150,7 @@ export async function PostView({ slug }: { slug: string }) {
       />
       <h1>{post.title}</h1>
       <p className="post-list__meta">
-        {formatPostDate(post.date || post.publishedAt)}
+        {formatPostDate(postVisibleDate(post))}
         {section?.slug ? (
           <>
             {' · '}

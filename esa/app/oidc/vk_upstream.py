@@ -233,7 +233,19 @@ async def fetch_vk_user(
     if not isinstance(user, dict):
         user = {}
     if status != 200 or not user.get("user_id"):
-        raise VkUpstreamError("VK не вернул профиль пользователя")
+        # Отказ называет свой факт — как на обмене кода (правило #1031):
+        # сначала то, что ответил ВК (``error_description``/``error``), а если
+        # ВК ничего не сказал — HTTP-статус; при ответе 200 без профиля — и это.
+        #
+        # Причина (промт КАРМАНА #1079). Раньше отказ на этой ветке звучал
+        # всегда одинаково — «VK не вернул профиль пользователя», — и ни что
+        # ответил ВК, ни HTTP-статуса в тексте не было. Человек на странице
+        # входа читал отказ, который ничего не говорил о причине, а разбор
+        # вклада в журнал вёл не туда.
+        reason = body.get("error_description") or body.get("error")
+        if not reason:
+            reason = "в ответе нет профиля" if status == 200 else f"HTTP {status}"
+        raise VkUpstreamError(f"VK не вернул профиль пользователя: {reason}")
     return user
 
 

@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 
 import * as format from './format'
@@ -69,3 +72,79 @@ describe('дата новости', () => {
     expect(format.postDateIso(undefined)).toBe('')
   })
 })
+
+// «Какая дата у новости видна человеку» — ОДНО место на проект.
+//
+// Причина (промт КАРМАНА #1079). Выбор одного из двух полей («Дата новости»
+// или, если её нет, «Дата публикации») был написан ШЕСТЬЮ: карточка ленты,
+// страница новости — подпись, OpenGraph и JSON-LD, RSS и llms.txt. Копия
+// копии: правка в одной копии не доезжает до другой — ровно тот класс, который
+// проект закрывал уже четыре раза (#875 — адреса ленты, #911 — постраничный
+// сбор, #963 — чтение баннеров, #1031 — адреса в строке журнала).
+//
+// Правило живёт в `lib/format.ts::postVisibleDate`, потребители берут его
+// оттуда. Сканер ниже следит, чтобы копия не вернулась.
+
+describe('видимая дата новости — одно место', () => {
+  it('берётся «Дата новости», а если её нет — «Дата публикации»', () => {
+    expect(format.postVisibleDate({ date: '2026-12-02T08:00:00.000Z' })).toBe(
+      '2026-12-02T08:00:00.000Z',
+    )
+    expect(
+      format.postVisibleDate({
+        date: null,
+        publishedAt: '2026-12-02T08:00:00.000Z',
+      }),
+    ).toBe('2026-12-02T08:00:00.000Z')
+  })
+
+  it('нет ни одной из дат — пусто, а не «сегодня»', () => {
+    expect(format.postVisibleDate({})).toBeNull()
+    expect(format.postVisibleDate({ date: null, publishedAt: null })).toBeNull()
+  })
+
+  it('выбор даты не написан вручную нигде, кроме lib/format.ts', () => {
+    expect(copiesOfVisibleDate()).toEqual([])
+  })
+})
+
+// Сканер копий. Признак копии — строка исходника, где рядом стоят `.date` и
+// `.publishedAt` и оператор выбора (`||`/`??`): то есть дата выбрана руками.
+// Само правило живёт в `lib/format.ts` — оно исключено.
+const srcDir = fileURLToPath(new URL('..', import.meta.url))
+
+const collectSources = (dir: string): string[] => {
+  const out: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = `${dir}/${entry.name}`
+    if (entry.isDirectory()) {
+      out.push(...collectSources(full))
+      continue
+    }
+    if (!entry.name.endsWith('.ts') && !entry.name.endsWith('.tsx')) continue
+    if (entry.name.endsWith('.test.ts') || entry.name.endsWith('.test.tsx')) continue
+    out.push(full)
+  }
+  return out
+}
+
+const relative = (file: string): string =>
+  file.slice(srcDir.length).replace(/\\/g, '/').replace(/^\//, '')
+
+const copiesOfVisibleDate = (): string[] => {
+  const offenders: string[] = []
+  for (const file of collectSources(srcDir)) {
+    const rel = relative(file)
+    if (rel === 'lib/format.ts') continue
+    const text = readFileSync(file, 'utf8')
+    for (const line of text.split('\n')) {
+      if (!/\.date\b/.test(line)) continue
+      if (!/\.publishedAt\b/.test(line)) continue
+      if (!/\|\||\?\?/.test(line)) continue
+      offenders.push(rel)
+      break
+    }
+  }
+  return offenders
+}
+
