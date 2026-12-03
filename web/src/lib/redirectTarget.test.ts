@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { safeInternalPath, safeRedirectTarget } from './redirectTarget'
+import { safeHref, safeInternalPath, safeRedirectTarget } from './redirectTarget'
 
 // Правило «куда ведёт редирект портала» — одно на портал (промт КАРМАНА #509).
 //
@@ -111,5 +111,61 @@ describe('safeRedirectTarget — цель редиректа', () => {
     const attack = 'https:/\\evil.example/'
     expect(new URL(attack).host).toBe('evil.example')
     expect(safeRedirectTarget(attack, BASE)).toBeNull()
+  })
+})
+
+// Правило «какой адрес уходит в href» — ОДНО место на портал
+// (промт КАРМАНА #1115).
+//
+// Причина. Проверка адреса стояла только на границе доставки из ВК
+// (`lib/ingest.ts::isHttpUrl`), а в href значение уходило как есть — и из
+// админки туда можно было положить 'javascript:…' (по ссылке выполняется код
+// на нашем домене) или '//чужой.дом' (уход с сайта по клику).
+describe('safeHref — адрес для ссылки на странице', () => {
+  it.each([
+    '/news',
+    '/news/section/afisha?x=1',
+    '/pages/reklama',
+    'https://example.com/landing',
+    'http://example.com/',
+    'tel:+79229005910',
+    'mailto:valstan@valstan.ru',
+  ])('пригодный адрес → как есть: %s', (value) => {
+    expect(safeHref(value)).toBe(value)
+  })
+
+  it.each([
+    'javascript:alert(1)',
+    'JavaScript:alert(1)',
+    'data:text/html,<script>alert(1)</script>',
+    'vbscript:msgbox(1)',
+    'file:///etc/passwd',
+    'blob:https://example.com/1234',
+  ])('опасная схема → null: %s', (value) => {
+    expect(safeHref(value)).toBeNull()
+  })
+
+  it('протокол-относительный адрес → null (уход с сайта по клику)', () => {
+    expect(safeHref('//evil.example')).toBeNull()
+  })
+
+  it('управляющий символ → null (разбор адреса его выбрасывает)', () => {
+    expect(safeHref('/\n//evil.example')).toBeNull()
+    expect(safeHref('/\t//evil.example')).toBeNull()
+  })
+
+  it('обратный слэш → null (браузер считает его разделителем хоста)', () => {
+    expect(safeHref('/\\evil.example')).toBeNull()
+  })
+
+  it.each(['', '   ', 'news', 'example.com/статья', null, undefined])(
+    'непригодный адрес → null: %s',
+    (value) => {
+      expect(safeHref(value)).toBeNull()
+    },
+  )
+
+  it('адрес с пробелами вокруг обрезается (значение приходит из редактуры)', () => {
+    expect(safeHref('  /news  ')).toBe('/news')
   })
 })

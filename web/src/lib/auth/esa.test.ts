@@ -58,6 +58,26 @@ describe('getEsaConfig', () => {
     expect(getEsaConfig()).toBeNull()
   })
 
+  it('пробельный секрет — тоже «не задан» (канон проекта)', () => {
+    // Переменная объявлена, а значения нет (обычное дело в prod-env). Раньше
+    // такая считалась «заданной»: портал показывал кнопку входа и уходил в
+    // обмен кода с заведомо неверным секретом — отказ приходил от ЕСА и
+    // выглядел как «вход сломан», а не как «секрет не задан»
+    // (промт КАРМАНА #1115).
+    //
+    // Окружение готовим ТАК, чтобы конфиг собирался: иначе отказ был бы от
+    // отсутствия redirect_uri, а не от секрета — и проверка ничего бы не
+    // доказывала.
+    process.env.NEXT_PUBLIC_SERVER_URL = 'https://вмалмыже.рф'
+    delete process.env.ESA_REDIRECT_URI
+
+    process.env.ESA_CLIENT_SECRET_PORTAL = 'x'
+    expect(getEsaConfig()).not.toBeNull()
+
+    process.env.ESA_CLIENT_SECRET_PORTAL = '   '
+    expect(getEsaConfig()).toBeNull()
+  })
+
   it('с секретом — дефолты: issuer punycode, client_id portal, redirect из SERVER_URL', () => {
     process.env.ESA_CLIENT_SECRET_PORTAL = 'x'
     process.env.NEXT_PUBLIC_SERVER_URL = 'https://вмалмыже.рф'

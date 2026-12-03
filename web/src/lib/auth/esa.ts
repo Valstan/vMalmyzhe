@@ -9,6 +9,7 @@
 // байт, сверяется Сарафаном тремя посимвольными сравнениями без нормализации
 // (письмо brain 25.08). Сам поток (start/callback/сессия) — следующим PR.
 import { ESA_ISSUER_DEFAULT as ESA_ISSUER_DEFAULT_SRC, normalizeUrl as normalizeUrlSrc } from '../securityHeaders.mjs'
+import { isEnvValueSet } from '../envValue'
 import { configuredServerUrl } from '../site'
 
 // Issuer ЕСА и нормализация живут в `lib/securityHeaders.mjs` (plain ESM):
@@ -58,7 +59,7 @@ export const buildRedirectUri = (serverUrl: string): string | null =>
 // КАРМАНа; prod-env — источник истины, комната держит зеркало, #171).
 export const getEsaConfig = (): EsaConfig | null => {
   const clientSecret = process.env[ESA_SECRET_NAME]
-  if (!clientSecret) return null
+  if (!isEnvValueSet(clientSecret)) return null
 
   const issuer = normalizeUrl(process.env.ESA_ISSUER_URL || ESA_ISSUER_DEFAULT)
   const redirectUri = process.env.ESA_REDIRECT_URI

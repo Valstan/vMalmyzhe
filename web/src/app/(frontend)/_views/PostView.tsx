@@ -8,6 +8,7 @@ import { notFound } from 'next/navigation'
 
 import { jsonLdHtml } from '../../../lib/jsonLd'
 import { extractText, metaDescription } from '../../../lib/lexicalText'
+import { safeHref } from '../../../lib/redirectTarget'
 import { SITE_NAME, SITE_URL } from '../../../lib/site'
 import { decodeSlugParam } from '../../../lib/slugParam'
 import { degraded, withRetry } from '../../../lib/withRetry'
@@ -110,7 +111,12 @@ export async function PostView({ slug }: { slug: string }) {
   const tailGallery = hasInlineMedia(post.content)
     ? []
     : allMedia.filter((item) => item.url && item.url !== cover?.url)
-  const sourceUrl = post.source?.sourceUrl || null
+  // Ссылка на оригинал уходит в href — адрес проверяем по общему правилу
+  // портала (lib/redirectTarget.ts::safeHref). Проверка на границе доставки
+  // (lib/ingest.ts::isHttpUrl) защищает только конвейер ВК; в админке адрес
+  // можно переписать — и тогда в href попадал бы 'javascript:…' (промт
+  // КАРМАНА #1115).
+  const sourceUrl = safeHref(post.source?.sourceUrl)
 
   // JSON-LD NewsArticle (GEO/SEO #051): помогает поисковикам и LLM-агрегаторам
   // понять статью; адреса — абсолютные.

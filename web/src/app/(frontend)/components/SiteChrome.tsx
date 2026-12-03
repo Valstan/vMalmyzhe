@@ -2,12 +2,14 @@ import Link from 'next/link'
 import React, { Suspense } from 'react'
 
 import { METRIKA_ID } from '../../../lib/metrika'
+import type { NavItem } from '../../../lib/siteNav'
 import { AUTHOR_CREDIT, AUTHOR_URL, CONTACTS, SERVICES_CATALOG_URL, SITE_NAME } from '../../../lib/site'
 import { AuthBadge } from './AuthBadge'
 import { MetrikaInformer } from './MetrikaInformer'
 import { YandexMetrika } from './YandexMetrika'
 
-export type NavItem = { label: string; href: string }
+// Тип пункта меню живёт в `lib/siteNav.ts` (правило «пункты меню — одно
+// место», промт КАРМАНА #1115).
 export type ChromeContent = {
   brand: string | null
   nav: NavItem[]

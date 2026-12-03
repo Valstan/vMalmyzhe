@@ -1,5 +1,7 @@
+import { createElement } from 'react'
+import { renderToStaticMarkup } from 'react-dom/server'
 import { describe, expect, it } from 'vitest'
-import { resolveUploadUrl, vkEmbedUrl } from './RichText'
+import { resolveUploadUrl, RichText, vkEmbedUrl } from './RichText'
 
 describe('resolveUploadUrl', () => {
   it('payload3: relationTo/value на уровне узла, value — id', () => {
@@ -67,5 +69,61 @@ describe('vkEmbedUrl', () => {
     'https://example.com/?ref=vk.com/video1_2',
   ])('чужой хост с подстрокой vk.com/video → null: %s', (url) => {
     expect(vkEmbedUrl(url)).toBeNull()
+  })
+})
+
+// Ссылка в тексте новости — адрес проверяется (промт КАРМАНА #1115).
+//
+// Причина. Проверка адреса стояла только на границе доставки из ВК
+// (`lib/ingest.ts::isHttpUrl`), а в `href` значение уходило как есть. В
+// админке ссылку в тексте заводит редактор — и 'javascript:…' исполнился бы
+// на нашем домене при клике по ссылке в новости.
+const linkContent = (url: string) => ({
+  root: {
+    type: 'root',
+    children: [
+      {
+        type: 'paragraph',
+        children: [
+          {
+            type: 'link',
+            fields: { url, newTab: true },
+            children: [{ type: 'text', text: 'сюда' }],
+          },
+        ],
+      },
+    ],
+  },
+})
+
+const renderLink = (url: string): string =>
+  renderToStaticMarkup(createElement(RichText, { data: linkContent(url) }))
+
+describe('ссылка в тексте новости', () => {
+  it('обычная ссылка остаётся ссылкой', () => {
+    expect(renderLink('https://example.com/статья')).toContain('href="https://example.com/')
+  })
+
+  it('javascript: не попадает в href — текст остаётся текстом', () => {
+    const html = renderLink('javascript:alert(1)')
+    expect(html).not.toContain('javascript:')
+    expect(html).toContain('сюда')
+  })
+
+  it('протокол-относительный адрес — не ссылка (уход с сайта)', () => {
+    expect(renderLink('//evil.example')).not.toContain('evil.example')
+  })
+
+  it('ссылка без адреса — не ссылка', () => {
+    const html = renderLink('')
+    expect(html).not.toContain('<a')
+    expect(html).toContain('сюда')
+  })
+
+  it('плеер ВК — как было: адрес без схемы тоже разбирается', () => {
+    // Правило плеера ВК строгое и своё (только vk.com/video…): оно разбирает
+    // и адрес без схемы. Проверка общего правила не должна это ломать.
+    const html = renderLink('vk.com/video-158787639_456239048')
+    expect(html).toContain('video_ext.php?oid=-158787639&amp;id=456239048')
   })
 })

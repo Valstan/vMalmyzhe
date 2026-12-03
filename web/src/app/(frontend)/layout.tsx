@@ -5,8 +5,9 @@ import React from 'react'
 
 import './globals.css'
 import { RSS_ALTERNATES, SITE_DESC, SITE_NAME, SITE_TITLE_HOME, SITE_URL } from '../../lib/site'
+import { siteNavItems, type NavItem } from '../../lib/siteNav'
 import { degraded, withRetry } from '../../lib/withRetry'
-import type { ChromeContent, NavItem } from './components/SiteChrome'
+import type { ChromeContent } from './components/SiteChrome'
 import { SiteChrome } from './components/SiteChrome'
 import { SiteJsonLd } from './components/SiteJsonLd'
 
@@ -45,9 +46,7 @@ async function getChrome(): Promise<ChromeContent> {
         payload.findGlobal({ slug: 'header', depth: 0 }),
         payload.findGlobal({ slug: 'footer', depth: 0 }),
       ])
-      const nav: NavItem[] = (Array.isArray(header?.nav) ? header.nav : [])
-        .map((n) => ({ label: String(n.label ?? ''), href: String(n.href ?? '') }))
-        .filter((n) => n.label && n.href)
+      const nav: NavItem[] = siteNavItems(header?.nav)
       return {
         brand: (header?.brand as string | null) ?? null,
         nav,
