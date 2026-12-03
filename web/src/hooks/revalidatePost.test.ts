@@ -19,8 +19,10 @@ const { safeRevalidatePath } = vi.hoisted(() => ({
 vi.mock('../lib/safeRevalidate', () => ({ safeRevalidatePath }))
 
 import { revalidatePost } from './revalidatePost'
+import { FEED_PATHS } from './feedPaths'
 
-const payload = { logger: { info: () => {} } }
+const info = vi.fn()
+const payload = { logger: { info } }
 
 const call = () =>
   revalidatePost({
@@ -31,6 +33,7 @@ const call = () =>
 describe('сброс ISR-кэша после правки новости', () => {
   beforeEach(() => {
     safeRevalidatePath.mockClear()
+    info.mockClear()
   })
 
   it('сбрасываются страницы пагинации ленты и страницы рубрик', () => {
@@ -42,5 +45,23 @@ describe('сброс ISR-кэша после правки новости', () =>
     expect(paths).toContain('/news/page/[n]')
     expect(paths).toContain('/news/section/[slug]')
     expect(paths).toContain('/news/section/[slug]/page/[n]')
+  })
+
+  it('строка журнала перечисляет все адреса ленты — копии списка в ней нет', () => {
+    // Причина (промт КАРМАНА #1031). Список адресов — ОДНО место
+    // (hooks/feedPaths.ts), и hooks/revalidatePortal.ts уже собирает строку
+    // журнала из него. А здесь осталась копия списка, написанная руками, — и
+    // она УЖЕ разошлась с правилом: адресов в правиле шесть, а в строке
+    // журнала пять (потерялся `/news/section/[slug]/page/[n]`).
+    //
+    // Само по себе это строка журнала, но по ней видно, что именно сбросилось.
+    // Разошлись копии — разойдётся и поведение: тот же класс, что закрывали
+    // в промте КАРМАНА #875 для revalidatePortal.ts («правка в одной копии не
+    // доезжала в другую»). Теперь строка строится из FEED_PATHS — отстать от
+    // правила она уже не может.
+    call()
+
+    const message = info.mock.calls.map((args) => String(args[0])).join('\n')
+    for (const path of FEED_PATHS) expect(message).toContain(path)
   })
 })

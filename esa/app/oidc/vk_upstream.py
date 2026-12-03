@@ -14,9 +14,11 @@
 ESA_WEB_SECRET), TTL 10 минут.
 
 Связывание аккаунтов (ADR-0002 §2): vk_user_id → существующий; иначе по
-email ТОЛЬКО если у нашего аккаунта email_verified (анти-захват); иначе —
-новый пользователь (role=radar, sub авто). Email от VK считаем verified
-(VK подтверждает его на своей стороне).
+email ТОЛЬКО если у нашего аккаунта email_verified (анти-захват) И этот
+аккаунт ещё не привязан к другой ВК-идентичности (промт КАРМАНА #1031:
+перепривязка переписывала чужую привязку); иначе — новый пользователь
+(role=radar, sub авто). Email от VK считаем verified (VK подтверждает его на
+своей стороне).
 
 Перенесено из ``modules/radar_id/vk_upstream.py`` Сарафана без ВК-логики
 изменений; хелперы про канонические хосты Радара/кабинета/витрины убраны —
@@ -139,6 +141,45 @@ def build_vk_authorize(next_url: str) -> Tuple[str, str]:
     return url, blob
 
 
+async def _post_vk_json(
+    client: httpx.AsyncClient,
+    url: str,
+    *,
+    data: Dict[str, Any],
+    what: str,
+) -> Tuple[int, Dict[str, Any]]:
+    """POST к ВК и разбор ответа: ``(HTTP-статус, JSON-объект)``.
+
+    Каждый отказ называет СВОЙ факт — иначе разбор вклада в журнал ведёт не туда:
+
+    * транспорт не прошёл → «недоступен» (сервис не ответил);
+    * ответ пришёл, но это не JSON → «не-JSON ответ (HTTP …)» (сервис ответил,
+      разобрать нечего);
+    * ответ — JSON, но не объект → «не-объектный ответ (HTTP …)».
+
+    Раньше разбора объекта не было вовсе: ``body.get(...)`` на не-объекте
+    (список, строка) давал ``AttributeError``, который никто не ловил, — то
+    есть 500 на ПУБЛИЧНОМ входе (промт КАРМАНА #1031). Тот же класс, что
+    гонка входа из промта КАРМАНА #911: маршрут ``/auth/vk/callback`` ловит
+    только ``VkUpstreamError``.
+    """
+    try:
+        resp = await client.post(url, data=data)
+    except Exception as e:
+        raise VkUpstreamError(f"{what} недоступен: {e}") from e
+    try:
+        body = resp.json()
+    except Exception:
+        raise VkUpstreamError(
+            f"{what} вернул не-JSON ответ (HTTP {resp.status_code})"
+        ) from None
+    if not isinstance(body, dict):
+        raise VkUpstreamError(
+            f"{what} вернул не-объектный ответ (HTTP {resp.status_code})"
+        )
+    return resp.status_code, body
+
+
 async def exchange_vk_code(
     *,
     code: str,
@@ -160,15 +201,14 @@ async def exchange_vk_code(
     own = client is None
     client = client or httpx.AsyncClient(timeout=15)
     try:
-        resp = await client.post(VK_TOKEN_URL, data=data)
-        body = resp.json()
-    except Exception as e:
-        raise VkUpstreamError(f"VK token endpoint недоступен: {e}") from e
+        status, body = await _post_vk_json(
+            client, VK_TOKEN_URL, data=data, what="VK token endpoint"
+        )
     finally:
         if own:
             await client.aclose()
-    if resp.status_code != 200 or "access_token" not in body:
-        err = body.get("error_description") or body.get("error") or f"HTTP {resp.status_code}"
+    if status != 200 or "access_token" not in body:
+        err = body.get("error_description") or body.get("error") or f"HTTP {status}"
         raise VkUpstreamError(f"VK не принял обмен кода: {err}")
     return body
 
@@ -180,18 +220,19 @@ async def fetch_vk_user(
     own = client is None
     client = client or httpx.AsyncClient(timeout=15)
     try:
-        resp = await client.post(
+        status, body = await _post_vk_json(
+            client,
             VK_USERINFO_URL,
             data={"access_token": access_token, "client_id": get_vk_app_id()},
+            what="VK user_info",
         )
-        body = resp.json()
-    except Exception as e:
-        raise VkUpstreamError(f"VK user_info недоступен: {e}") from e
     finally:
         if own:
             await client.aclose()
-    user = (body or {}).get("user") or {}
-    if resp.status_code != 200 or not user.get("user_id"):
+    user = body.get("user")
+    if not isinstance(user, dict):
+        user = {}
+    if status != 200 or not user.get("user_id"):
         raise VkUpstreamError("VK не вернул профиль пользователя")
     return user
 
@@ -282,7 +323,22 @@ async def find_or_create_user(session, vk_user: Dict[str, Any]) -> RadarUser:
         by_email = await find_user_by_email(session, email)
         # Привязка соц-личности к существующему аккаунту — только через
         # verified email (ADR-0002 §2: иначе захват аккаунта по чужому email).
-        if by_email is not None and by_email.email_verified and by_email.is_active:
+        #
+        # И только если этот аккаунт ещё НИ К КАКОЙ ВК-идентичности не
+        # привязан (промт КАРМАНА #1031). Условие было неполным: ряд, уже
+        # привязанный к одному ВК-идентификатору, можно было перепривязать к
+        # другому — просто войдя через ВК с тем же адресом. Аккаунт (с его
+        # ролью, сессиями и привязанными каналами) уходил тому, кто владел
+        # ВК-аккаунтом с этим адресом, а прежний владелец ВК терял свой
+        # аккаунт: при следующем входе он получал уже другой ряд. То есть
+        # вход по ВК с занятым адресом ПЕРЕПИСЫВАЛ чужую привязку — и
+        # переписывал её туда-сюда: «кто последним вошёл, тот и хозяин».
+        if (
+            by_email is not None
+            and by_email.email_verified
+            and by_email.is_active
+            and by_email.vk_user_id is None
+        ):
             by_email.vk_user_id = vk_id
             if name and not by_email.display_name:
                 by_email.display_name = name
@@ -294,10 +350,22 @@ async def find_or_create_user(session, vk_user: Dict[str, Any]) -> RadarUser:
             # отключён) — заводить второй ряд с тем же адресом нельзя: упало бы
             # на уникальном индексе, то есть 500 на входе (промт КАРМАНА #446).
             # Вход важнее claim'а: аккаунт создаём без адреса, след — в журнал.
-            audit.warning(
-                "vk-login: address already held by id=%s — new account created without email",
-                by_email.id,
-            )
+            #
+            # Тот же исход, если ряд уже привязан к ДРУГОМУ ВК-идентификатору:
+            # перепривязка забрала бы чужой аккаунт (условие выше), а адрес
+            # освободить нельзя — он уникален по lower(email).
+            if by_email.vk_user_id is not None:
+                audit.warning(
+                    "vk-login: адрес занят аккаунтом, уже привязанным к другому ВК "
+                    "(id=%s vk_id=%s) — новый аккаунт создан без адреса",
+                    by_email.id,
+                    by_email.vk_user_id,
+                )
+            else:
+                audit.warning(
+                    "vk-login: address already held by id=%s — new account created without email",
+                    by_email.id,
+                )
             email = None
 
     user = RadarUser(
