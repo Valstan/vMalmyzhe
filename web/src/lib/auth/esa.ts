@@ -9,7 +9,7 @@
 // байт, сверяется Сарафаном тремя посимвольными сравнениями без нормализации
 // (письмо brain 25.08). Сам поток (start/callback/сессия) — следующим PR.
 import { ESA_ISSUER_DEFAULT as ESA_ISSUER_DEFAULT_SRC, normalizeUrl as normalizeUrlSrc } from '../securityHeaders.mjs'
-import { isEnvValueSet } from '../envValue'
+import { envValueOr, isEnvValueSet } from '../envValue'
 import { configuredServerUrl } from '../site'
 
 // Issuer ЕСА и нормализация живут в `lib/securityHeaders.mjs` (plain ESM):
@@ -61,15 +61,36 @@ export const getEsaConfig = (): EsaConfig | null => {
   const clientSecret = process.env[ESA_SECRET_NAME]
   if (!isEnvValueSet(clientSecret)) return null
 
-  const issuer = normalizeUrl(process.env.ESA_ISSUER_URL || ESA_ISSUER_DEFAULT)
-  const redirectUri = process.env.ESA_REDIRECT_URI
-    ? normalizeUrl(process.env.ESA_REDIRECT_URI)
+  // Значения переменных окружения читаются по ОБЩЕМУ правилу портала
+  // (`lib/envValue.ts::isEnvValueSet`): пустое или ПРОБЕЛЬНОЕ значение — «не
+  // задано», и берётся значение по умолчанию. Так же читает окружение сервис
+  // ЕСА (`esa/app/config.py::_env`) — то есть обе стороны границы решают
+  // одинаково.
+  //
+  // Причина (промт КАРМАНА #1198). Прежде правило спрашивалось своими словами
+  // (`process.env.X || <запасное>`), и копии расходились с каноном:
+  //
+  //   * `ESA_CLIENT_ID` из одних пробелов считался ЗАДАННЫМ — портал отдавал
+  //     ЕСА client_id из пробелов, а ЕСА отвечал «unknown client_id»: вход
+  //     был сломан, и причина была неочевидна;
+  //   * `ESA_ISSUER_URL` и `ESA_REDIRECT_URI` из одних пробелов давали разбор
+  //     пустого адреса — и вход ВЫКЛЮЧАЛСЯ молча («ЕСА не настроена»), вместо
+  //     того чтобы взять значение по умолчанию.
+  const issuerRaw = process.env.ESA_ISSUER_URL
+  const issuer = normalizeUrl(envValueOr(issuerRaw, ESA_ISSUER_DEFAULT))
+  if (!issuer) return null
+
+  const redirectRaw = process.env.ESA_REDIRECT_URI
+  const redirectUri = isEnvValueSet(redirectRaw)
+    ? normalizeUrl(redirectRaw.trim())
     : buildRedirectUri(configuredServerUrl())
-  if (!issuer || !redirectUri) return null
+  if (!redirectUri) return null
+
+  const clientId = envValueOr(process.env.ESA_CLIENT_ID, ESA_CLIENT_ID_DEFAULT)
 
   return {
     issuer,
-    clientId: process.env.ESA_CLIENT_ID || ESA_CLIENT_ID_DEFAULT,
+    clientId,
     clientSecret,
     redirectUri,
   }

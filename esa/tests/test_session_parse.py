@@ -120,3 +120,33 @@ def test_session_user_rule_is_written_once():
         if PF_MARKER in path.read_text(encoding="utf-8")
     ]
     assert offenders == ["app/session.py"]
+
+
+# ---------------------------------------------------------------------------
+# Правило «гасить сессионную куку» — одно место на сервис
+# ---------------------------------------------------------------------------
+#
+# Причина (промт КАРМАНА #1198). Правило было написано ДВАЖДЫ: в
+# ``app/routes/auth.py`` (``delete_session_cookie``) и копией прямо в
+# ``app/routes/oidc.py`` (``_end_session`` — гашение куки при выходе). Копия
+# копия: правка в одной не доезжала в другую, а правило одно, и оно про
+# ДОМЕН куки (``.вмалмыже.рф`` в punycode). Разойтись оно могло только так:
+# одна из копий забыла бы про домен — и кука гасилась бы не на том домене,
+# то есть сессия ЕСА жила бы после «Выйти».
+#
+# Теперь правило живёт в ``app/routes/auth.py::delete_session_cookie``, а оба
+# потребителя берут его оттуда.
+#
+# Признак копии — прямое гашение куки по имени сессии.
+COOKIE_DELETE_MARKER = "delete_cookie(session_cookie_name()"
+
+
+def test_session_cookie_delete_rule_is_written_once():
+    """Гашение сессионной куки описано в одном месте, а не в двух."""
+    app_dir = Path(__file__).resolve().parent.parent / "app"
+    offenders = [
+        str(path.relative_to(app_dir.parent)).replace("\\", "/")
+        for path in sorted(app_dir.rglob("*.py"))
+        if COOKIE_DELETE_MARKER in path.read_text(encoding="utf-8")
+    ]
+    assert offenders == ["app/routes/auth.py"]

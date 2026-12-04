@@ -71,6 +71,15 @@ class VkUpstreamError(RuntimeError):
     """Ошибка ВК-обмена (человекочитаемая — уходит на страницу входа)."""
 
 
+class VkAccountDisabled(VkUpstreamError):
+    """Аккаунт ЕСА отключён — это решение оператора, а не сбой ВК.
+
+    Отдельный тип нужен, чтобы отказ различался: человек должен прочитать
+    «аккаунт отключён», а не «не удалось войти через ВКонтакте» (коды —
+    ``app/login_errors.py``). Ловить его надо ПЕРЕД общим ``VkUpstreamError``.
+    """
+
+
 def get_redirect_uri() -> str:
     """redirect_uri ВК-callback — символ-в-символ как в ВК-приложении (punycode)."""
     return get_vk_redirect_uri()
@@ -327,7 +336,7 @@ async def find_or_create_user(session, vk_user: Dict[str, Any]) -> RadarUser:
     row = await _find_by_vk_user_id(session, vk_id)
     if row is not None:
         if not row.is_active:
-            raise VkUpstreamError("Аккаунт деактивирован")
+            raise VkAccountDisabled("Аккаунт деактивирован")
         await _backfill_email(session, row, email)
         return row
 

@@ -10,8 +10,27 @@
 // redirect_uri — «адреса нет, значит входа нет», у SITE_URL — боевой домен.
 // То есть одно и то же развёртывание по разным копиям правила выглядело
 // по-разному, и правка в одной копии не доезжала в остальные.
+//
+// ⚠️ И значение переменной окружения спрашивается по ОБЩЕМУ правилу портала
+// (`lib/envValue.ts::isEnvValueSet`): пустое или ПРОБЕЛЬНОЕ значение — «не
+// задано», и берётся значение по умолчанию. Причина (промт КАРМАНА #1198):
+// прежде здесь стояло `process.env.X || <запасное>`, то есть пробельный адрес
+// считался ЗАДАННЫМ: `siteBaseUrl` отдавал одни пробелы, и `new URL(path,
+// '   ')` бросал — то есть отказ входа (неверный пароль, лимит) уходил в 500
+// вместо редиректа на страницу входа. Так же читает окружение сервис ЕСА
+// (`esa/app/config.py::_env`) — то есть обе стороны границы решают одинаково.
+import { envValueOr } from './envValue'
+
+/**
+ * Адрес сервера, как он задан в окружении — или пусто, если не задан.
+ *
+ * Без фолбэка: «адреса нет» должно означать «не работаем», а не «подставим
+ * чужой дом». Пробельное значение — «не задано» (общее правило портала).
+ */
+const configuredServerUrlValue = (): string =>
+  envValueOr(process.env.NEXT_PUBLIC_SERVER_URL, '')
 export const SITE_URL = (
-  process.env.NEXT_PUBLIC_SERVER_URL || 'https://xn--80adkdyec4j.xn--p1ai'
+  configuredServerUrlValue() || 'https://xn--80adkdyec4j.xn--p1ai'
 ).replace(/\/$/, '')
 
 /**
@@ -26,7 +45,7 @@ export const SITE_URL = (
  * @param requestOrigin origin текущего запроса (req.nextUrl.origin)
  */
 export const siteBaseUrl = (requestOrigin: string): string =>
-  process.env.NEXT_PUBLIC_SERVER_URL || requestOrigin
+  configuredServerUrlValue() || requestOrigin
 
 /**
  * Канонический адрес сервера как задан в окружении — БЕЗ фолбэка.
@@ -35,7 +54,7 @@ export const siteBaseUrl = (requestOrigin: string): string =>
  * чужой дом»: из него строится redirect_uri клиента ЕСА — пустой адрес
  * означает «входа нет» (штатная деградация портала без ЕСА).
  */
-export const configuredServerUrl = (): string => process.env.NEXT_PUBLIC_SERVER_URL || ''
+export const configuredServerUrl = (): string => configuredServerUrlValue()
 
 
 export const SITE_NAME = 'вМалмыже.РФ'
