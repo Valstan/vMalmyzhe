@@ -137,8 +137,15 @@ def test_session_user_rule_is_written_once():
 # Теперь правило живёт в ``app/routes/auth.py::delete_session_cookie``, а оба
 # потребителя берут его оттуда.
 #
-# Признак копии — прямое гашение куки по имени сессии.
-COOKIE_DELETE_MARKER = "delete_cookie(session_cookie_name()"
+# ⚠️ Признак копии поменялся (промт КАРМАНА #1218, второй проход). Прежде
+# сканер искал «гашение куки по имени сессии» — то есть прямую копию правила.
+# Теперь гашение берёт атрибуты из общего описания cookie
+# (``app/auth.py::session_cookie_attrs``), и копия выглядела бы иначе:
+# гашение сессионной cookie собранное руками. Поэтому сканер смотрит на другое
+# — на правило «гашение сессионной cookie берёт атрибуты из места» (а набор
+# атрибутов любой cookie — в ``tests/test_cookie_attrs.py``).
+COOKIE_DELETE_MARKER = "delete_cookie("
+SESSION_ATTRS_MARKER = "session_cookie_attrs()"
 
 
 def test_session_cookie_delete_rule_is_written_once():
@@ -148,5 +155,6 @@ def test_session_cookie_delete_rule_is_written_once():
         str(path.relative_to(app_dir.parent)).replace("\\", "/")
         for path in sorted(app_dir.rglob("*.py"))
         if COOKIE_DELETE_MARKER in path.read_text(encoding="utf-8")
+        and SESSION_ATTRS_MARKER in path.read_text(encoding="utf-8")
     ]
     assert offenders == ["app/routes/auth.py"]

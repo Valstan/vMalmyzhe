@@ -45,7 +45,7 @@ from ..accounts import find_user_by_email
 from ..auth import _secret  # секрет подписи — тот же, что у сессии
 from ..b64 import b64d, b64e
 from ..config import get_vk_app_id, get_vk_redirect_uri
-from ..config import get_session_cookie_domain
+from ..config import get_session_cookie_domain, get_session_cookie_secure
 from ..models import RadarUser
 
 # Правило «куда ведёт возврат» живёт в одном месте на сервис —
@@ -65,6 +65,39 @@ VK_USERINFO_URL = "https://id.vk.ru/oauth2/user_info"
 
 OAUTH_STATE_COOKIE = "radar_vk_oauth"
 OAUTH_STATE_TTL = 600  # 10 минут на прохождение VK-диалога
+
+
+def oauth_state_cookie_attrs() -> Dict[str, Any]:
+    """Атрибуты cookie состояния ВК-входа — ОДНО место (установка И гашение).
+
+    Причина (промт КАРМАНА #1218, второй проход). Cookie ставилась с флагом
+    ``Secure`` (``get_session_cookie_secure()`` — по умолчанию «да»), а
+    гашение собирало ``Set-Cookie`` своими словами и БЕЗ него
+    (``Response.delete_cookie`` по умолчанию ``secure=False``). По RFC 6265bis
+    §5.6 («Leave Secure Cookies Alone») браузер игнорирует cookie без
+    ``Secure``, если в хранилище уже есть secure-cookie с тем же именем,
+    доменом и путём: то есть удаление не удаляло, и подписанный blob состояния
+    (он живёт 10 минут) оставался в браузере после callback'а.
+
+    Ровно тот же класс, что и с сессионной cookie (``app/auth.py``::
+    ``session_cookie_attrs``) и тот же, что портал закрыл в промте КАРМАНА
+    #1134 для транзакционной cookie.
+
+    Домен — тот же, что у сессионной куки: cookie обязана пережить переезд
+    между поддоменами (вход можно начать с сервисного поддомена — кнопка
+    «Войти через ВК» относительная, — а callback по устройству единого входа
+    ВСЕГДА приземляется на issuer). Расширение домена ничего не ослабляет:
+    blob подписан HMAC и живёт 10 минут.
+    """
+    return {
+        "name": OAUTH_STATE_COOKIE,
+        "domain": get_session_cookie_domain(),
+        "path": "/",
+        "secure": get_session_cookie_secure(),
+        "http_only": True,
+        "same_site": "lax",
+        "max_age": OAUTH_STATE_TTL,
+    }
 
 
 class VkUpstreamError(RuntimeError):
@@ -546,6 +579,7 @@ __all__ = [
     "fetch_vk_user",
     "find_or_create_user",
     "get_redirect_uri",
+    "oauth_state_cookie_attrs",
     "safe_next",
     "sign_oauth_state",
     "verify_oauth_state",

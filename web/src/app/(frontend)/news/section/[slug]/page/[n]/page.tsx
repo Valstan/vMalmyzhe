@@ -1,9 +1,9 @@
 import type { Metadata } from 'next'
-import { notFound } from 'next/navigation'
 
 import { parseFeedPageNumber } from '../../../../../../../lib/pageNumber'
 import { getSectionMeta } from '../../../../../../../lib/portal'
 import { decodeSlugParam } from '../../../../../../../lib/slugParam'
+import { requireFeedPageNumber } from '../../../../_feedPage'
 import { NewsView } from '../../../../../_views/NewsView'
 
 // Пагинация рубрики: /news/section/[slug]/page/2, … ISR.
@@ -18,15 +18,11 @@ type Args = { params: Promise<{ slug: string; n: string }> }
 // Правило «номер страницы пагинации ленты — каноничное целое от второго» —
 // одно на проект (lib/pageNumber::parseFeedPageNumber): прежде та же проверка
 // жила копией в этом маршруте и в маршруте пагинации ленты (промт КАРМАНА #789).
-const pageOf = (n: string): number => {
-  const page = parseFeedPageNumber(n)
-  if (page === undefined) notFound()
-  return page
-}
-
+// «А если номера нет — 404» — тоже одно место (`news/_feedPage.ts`): прежде
+// в каждом маршруте был свой `pageOf` (промт КАРМАНА #1218, второй проход).
 export default async function SectionPageN({ params }: Args) {
   const { slug, n } = await params
-  const page = pageOf(n)
+  const page = requireFeedPageNumber(n)
   return <NewsView sectionSlug={slug} page={page} />
 }
 

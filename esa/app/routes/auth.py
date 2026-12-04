@@ -24,11 +24,10 @@ from ..accounts import (
 )
 from ..auth import (
     session_cookie,
-    session_cookie_name,
+    session_cookie_attrs,
     verify_login_password,
 )
 from ..clock import utcnow
-from ..config import get_session_cookie_domain
 from ..db import session_scope
 from ._errors import account_error_response
 from ._limits import enforce_ip_rate
@@ -40,11 +39,6 @@ router = APIRouter()
 # место на сервис). Здесь оно больше не дублируется: прежние копии моделей
 # жили в этом файле и в ``routes/internal.py``, и правка в одной не доезжала
 # в другую (промт КАРМАНА #544).
-
-
-def cookie_domain() -> str | None:
-    """Домен сессионной куки (общий вход на всю зону) или None (host-only)."""
-    return get_session_cookie_domain()
 
 
 def set_session_cookie(response: Response, user) -> None:
@@ -69,8 +63,35 @@ def set_session_cookie(response: Response, user) -> None:
 
 
 def delete_session_cookie(response: Response) -> None:
-    """Погасить сессионную куку."""
-    response.delete_cookie(session_cookie_name(), domain=cookie_domain())
+    """Погасить сессионную куку — ТЕМ ЖЕ набором атрибутов, которым ставили.
+
+    Причина (промт КАРМАНА #1218, второй проход). Прежде здесь стояло
+    ``response.delete_cookie(session_cookie_name(), domain=cookie_domain())``:
+    имя и домен брались по-своему, а остальные атрибуты — дефолты
+    ``Response.delete_cookie``, где ``secure=False``. То есть удаление шло
+    cookie БЕЗ флага ``Secure``, а сессионная кука ставится С ним
+    (``get_session_cookie_secure()`` — по умолчанию «да»).
+
+    Что из этого следует (RFC 6265bis §5.6, модель хранения — правило
+    «Leave Secure Cookies Alone», ровно то, что портал закрыл в промте
+    КАРМАНА #1134 для транзакционной cookie): браузер ИГНОРИРУЕТ cookie без
+    ``Secure``, если в хранилище уже есть secure-cookie с тем же именем,
+    доменом и путём. То есть удаление НЕ удаляло: «Выйти» отвечал 302 и
+    оставлял живую сессию — а кука зонная (``.вмалмыже.рф``), то есть выход
+    не работал по всей зоне.
+
+    Решение: атрибуты куки описаны в ОДНОМ месте (``app/auth.py``::
+    ``session_cookie_attrs``) — и установка, и гашение берут их оттуда.
+    """
+    attrs = session_cookie_attrs()
+    response.delete_cookie(
+        attrs["name"],
+        path=attrs["path"],
+        domain=attrs["domain"],
+        secure=attrs["secure"],
+        httponly=attrs["http_only"],
+        samesite=attrs["same_site"],
+    )
 
 
 @router.post("/login")
@@ -148,7 +169,6 @@ async def register(request: Request, body: RegisterIn, response: Response):
 __all__ = [
     "LoginIn",
     "RegisterIn",
-    "cookie_domain",
     "delete_session_cookie",
     "router",
     "set_session_cookie",

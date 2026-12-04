@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
 import { describe, expect, it } from 'vitest'
 
 import { parseFeedPageNumber, parsePageNumber } from './pageNumber'
@@ -60,5 +63,60 @@ describe('parseFeedPageNumber — номер страницы пагинации
   it('мусор и не-строка — undefined', () => {
     expect(parseFeedPageNumber(undefined)).toBeUndefined()
     expect(parseFeedPageNumber(null)).toBeUndefined()
+  })
+})
+
+// Правило «номера страницы нет — 404» — ОДНО место (промт КАРМАНА #1218,
+// второй проход).
+//
+// Причина. Само правило «какая запись считается номером страницы» живёт в
+// `lib/pageNumber.ts::parseFeedPageNumber` (промт КАРМАНА #789), а вот решение
+// «а если номера нет — 404» было написано ЕЩЁ и в двух маршрутах пагинации: в
+// каждом лежал свой `pageOf` (`parseFeedPageNumber` + `notFound()`). Копия копии:
+// правка в одной копии не доезжала в другую, и каждый маршрут сам решал, что
+// делать с мусорным номером.
+//
+// Теперь оба маршрута берут один общий помощник
+// (`app/(frontend)/news/_feedPage.ts::requireFeedPageNumber`), а сканер ниже
+// следит, чтобы копия не вернулась.
+
+const srcDir = fileURLToPath(new URL('..', import.meta.url))
+
+/** Все исходники проекта (без тестов) — рекурсивно по дереву `src`. */
+const collectSources = (dir: string): string[] => {
+  const out: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = `${dir}/${entry.name}`
+    if (entry.isDirectory()) {
+      out.push(...collectSources(full))
+      continue
+    }
+    if (!entry.name.endsWith('.ts') && !entry.name.endsWith('.tsx')) continue
+    if (entry.name.endsWith('.test.ts') || entry.name.endsWith('.test.tsx')) continue
+    out.push(full)
+  }
+  return out
+}
+
+const relative = (file: string): string =>
+  file
+    .slice(srcDir.length)
+    .replace(/\\/g, '/')
+    .replace(/^\//, '')
+
+/** Признак, по которому сканер узнаёт копию правила «номера нет → 404». */
+const PARSE_MARKER = 'parseFeedPageNumber('
+const NOT_FOUND_MARKER = 'notFound('
+
+/** Единственное место, где правило «номера нет → 404» живёт. */
+const FEED_PAGE_HOME = 'app/(frontend)/news/_feedPage.ts'
+
+describe('правило «номера страницы нет → 404» — одно место', () => {
+  it('копии правила в маршрутах нет', () => {
+    const offenders = collectSources(srcDir).filter((file) => {
+      const text = readFileSync(file, 'utf8')
+      return text.includes(PARSE_MARKER) && text.includes(NOT_FOUND_MARKER)
+    })
+    expect(offenders.map(relative).filter((f) => f !== FEED_PAGE_HOME)).toEqual([])
   })
 })

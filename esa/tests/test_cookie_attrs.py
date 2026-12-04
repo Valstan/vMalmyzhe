@@ -1,0 +1,191 @@
+"""Атрибуты cookie ЕСА: установка и гашение — ОДНО место.
+
+Причина (промт КАРМАНА #1218, второй проход). Сессионная cookie ЕСА ставится
+с флагом ``Secure`` (``ESA_SESSION_COOKIE_SECURE`` — по умолчанию «да»), а
+гашение собирало ``Set-Cookie`` своими словами и БЕЗ него: ``Response
+.delete_cookie`` по умолчанию ``secure=False``.
+
+Что из этого следует (RFC 6265bis §5.6, модель хранения — правило «Leave
+Secure Cookies Alone», то же, что портал закрыл в промте КАРМАНА #1134 для
+транзакционной cookie): браузер ИГНОРИРУЕТ cookie без ``Secure``, если в
+хранилище уже есть secure-cookie с тем же именем, доменом и путём. То есть
+удаление НЕ удаляло: «Выйти» отвечал 302 и оставлял живую сессию — а кука
+зонная (``.вмалмыже.рф``), то есть выход не работал по всей зоне.
+
+Тот же класс — у cookie состояния ВК-входа: она ставится с ``Secure``, а
+гашение шло без него, то есть подписанный blob оставался в браузере все 10
+минут своего срока.
+
+Правило теперь одно на сервис: набор атрибутов cookie описан в одном месте
+(``app/auth.py::session_cookie_attrs`` и
+``app/oidc/vk_upstream.py::oauth_state_cookie_attrs``), и установка, и
+гашение берут его оттуда.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+from app.auth import session_cookie_name
+
+
+def _set_cookie_attrs(set_cookie: str) -> dict:
+    """Атрибуты из заголовка Set-Cookie — ровно как их видит браузер."""
+    head, _, rest = set_cookie.partition(";")
+    name, _, value = head.strip().partition("=")
+    # Значение пустой cookie браузер получает как `""` — кавычки снимаем.
+    attrs = {"name": name.strip(), "value": value.strip().strip('"')}
+    for pair in rest.split(";"):
+        key, _, value = pair.strip().partition("=")
+        attrs[key.strip().lower()] = value.strip()
+    return attrs
+
+
+def _cookie_headers(resp) -> list[str]:
+    """Все заголовки Set-Cookie ответа (их может быть несколько)."""
+    return list(resp.headers.get_list("set-cookie"))
+
+
+def _cookie_by_name(resp, name: str) -> dict:
+    """Атрибуты cookie с указанным именем из ответа."""
+    for header in _cookie_headers(resp):
+        attrs = _set_cookie_attrs(header)
+        if attrs["name"] == name:
+            return attrs
+    raise AssertionError(f"в ответе нет cookie {name}: {_cookie_headers(resp)}")
+
+
+# ---------------------------------------------------------------------------
+# Сессионная cookie: установка и гашение — один набор атрибутов
+# ---------------------------------------------------------------------------
+
+
+async def test_logout_clears_session_cookie_with_secure_flag(client, make_user):
+    """Гашение сессионной cookie несёт ``Secure`` — иначе браузер его игнорирует.
+
+    Смысл проверки — ровно то, что делает браузер: cookie без ``Secure`` не
+    перезаписывает secure-cookie с тем же именем/доменом/путём (RFC 6265bis
+    §5.6). Пока флага не было, «Выйти» оставлял живую сессию.
+    """
+    await make_user()
+    login_resp = await client.post(
+        "/api/auth/login", json={"login": "user1", "password": "secret-pass"}
+    )
+    set_attrs = _cookie_by_name(login_resp, session_cookie_name())
+    # Кука ставится secure (тесты ходят по https — как в бою).
+    assert "secure" in set_attrs, set_attrs
+
+    resp = await client.get("/oidc/logout")
+
+    assert resp.status_code == 302
+    del_attrs = _cookie_by_name(resp, session_cookie_name())
+    assert "secure" in del_attrs, del_attrs
+    # Гашение — это Set-Cookie с пустым значением и нулевым сроком.
+    assert del_attrs["value"] == ""
+    assert del_attrs.get("max-age") == "0", del_attrs
+
+
+async def test_logout_cookie_attributes_match_the_login_ones(client, make_user):
+    """Набор атрибутов при гашении — тот же, что при установке.
+
+    Имя, путь и домен — по ним браузер сопоставляет cookie; остальные
+    (Secure/HttpOnly/SameSite) — по тем же признакам должен прийти и
+    браузер, иначе удаление не применится.
+    """
+    await make_user()
+    login_resp = await client.post(
+        "/api/auth/login", json={"login": "user1", "password": "secret-pass"}
+    )
+    set_attrs = _cookie_by_name(login_resp, session_cookie_name())
+
+    resp = await client.get("/oidc/logout")
+
+    del_attrs = _cookie_by_name(resp, session_cookie_name())
+    for key in ("path", "domain", "secure", "httponly", "samesite"):
+        assert del_attrs.get(key) == set_attrs.get(key), (key, set_attrs, del_attrs)
+
+
+async def test_public_logout_clears_session_cookie_with_secure_flag(client, make_user):
+    """Публичный ``POST /api/auth/logout`` — тот же набор атрибутов."""
+    await make_user()
+    login_resp = await client.post(
+        "/api/auth/login", json={"login": "user1", "password": "secret-pass"}
+    )
+    set_attrs = _cookie_by_name(login_resp, session_cookie_name())
+
+    resp = await client.post("/api/auth/logout")
+
+    assert resp.status_code == 200
+    del_attrs = _cookie_by_name(resp, session_cookie_name())
+    assert "secure" in del_attrs, del_attrs
+    assert del_attrs.get("path") == set_attrs.get("path")
+
+
+# ---------------------------------------------------------------------------
+# Cookie состояния ВК-входа: тот же класс
+# ---------------------------------------------------------------------------
+
+
+async def test_vk_login_state_cookie_is_secure(client, monkeypatch):
+    """Cookie состояния ВК-входа ставится с ``Secure`` (как и сессионная)."""
+    monkeypatch.setenv("ESA_VK_APP_ID", "1234567")
+    monkeypatch.setenv("ESA_VK_REDIRECT_URI", "https://issuer.example/auth/vk/callback")
+
+    resp = await client.get("/auth/vk/login")
+
+    assert resp.status_code == 302
+    attrs = _cookie_by_name(resp, "radar_vk_oauth")
+    assert "secure" in attrs, attrs
+
+
+def test_vk_state_cookie_set_and_clear_carry_same_attributes():
+    """Установка и гашение cookie состояния ВК-входа — один набор атрибутов.
+
+    Проверяем правило на самой паре «поставили → погасили»: браузер
+    сопоставляет cookie по имени/домену/пути и применяет удаление только если
+    оно не слабее установки (по ``Secure`` — RFC 6265bis §5.6).
+    """
+    from starlette.responses import Response
+
+    from app.routes.oidc import clear_state_cookie, set_state_cookie
+
+    set_resp = Response()
+    set_state_cookie(set_resp, "blob")
+    set_attrs = _set_cookie_attrs(set_resp.headers["set-cookie"])
+
+    clear_resp = Response()
+    clear_state_cookie(clear_resp)
+    clear_attrs = _set_cookie_attrs(clear_resp.headers["set-cookie"])
+
+    assert "secure" in set_attrs, set_attrs
+    for key in ("path", "domain", "secure", "httponly", "samesite"):
+        assert clear_attrs.get(key) == set_attrs.get(key), (key, set_attrs, clear_attrs)
+    assert clear_attrs["value"] == ""
+    assert clear_attrs.get("max-age") == "0", clear_attrs
+
+
+# ---------------------------------------------------------------------------
+# Сканер копий: гашение cookie берёт атрибуты из правила
+# ---------------------------------------------------------------------------
+#
+# Признак копии — гашение cookie, собранное своими словами. Правило одно на
+# сервис: набор атрибутов описан в ``app/auth.py::session_cookie_attrs`` и
+# ``app/oidc/vk_upstream.py::oauth_state_cookie_attrs``, и любое гашение берёт
+# его оттуда. Прежде правило «гасить сессионную куку» было написано дважды
+# (промт КАРМАНА #1198) — сканер был на само «гашение по имени сессии»; теперь
+# он смотрит на другое: атрибуты гашения берутся из места, а не пишутся
+# руками.
+
+DELETE_MARKER = "delete_cookie("
+ATTRS_MARKER = "cookie_attrs()"
+
+
+def test_cookie_delete_takes_attributes_from_the_rule():
+    """Ни одно гашение cookie в сервисе не собирает атрибуты руками."""
+    app_dir = Path(__file__).resolve().parent.parent / "app"
+    offenders = []
+    for path in sorted(app_dir.rglob("*.py")):
+        code = path.read_text(encoding="utf-8")
+        if DELETE_MARKER in code and ATTRS_MARKER not in code:
+            offenders.append(str(path.relative_to(app_dir.parent)).replace("\\", "/"))
+    assert offenders == [], offenders
