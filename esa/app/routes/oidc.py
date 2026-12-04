@@ -32,16 +32,12 @@ import logging
 from typing import Optional
 from urllib.parse import quote, urlencode
 
-from fastapi import APIRouter, Form, Header, HTTPException, Request
+from fastapi import APIRouter, Form, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from ..auth import issue_reauth_marker, read_reauth_marker
 from ..clock import from_timestamp
-from ..config import (
-    esa_disabled,
-    get_session_cookie_domain,
-    get_session_cookie_secure,
-)
+from ..config import esa_disabled
 from ..db import session_scope
 from ..oidc import service
 from ..oidc.keys import get_public_jwks
@@ -301,6 +297,48 @@ async def token(
 # ---------------------------------------------------------------------------
 # ВК-вход (upstream R16): /auth/vk/login → id.vk.ru → /auth/vk/callback
 # ---------------------------------------------------------------------------
+#
+# Cookie состояния ВК-входа (state + code_verifier + next, подписанные HMAC)
+# ставится на старте и гасится на возврате. Набор атрибутов — ОДНО место
+# (``app/oidc/vk_upstream.py::oauth_state_cookie_attrs``): и установка, и
+# гашение берут его оттуда. Причина — та же, что у сессионной cookie
+# (``app/auth.py::session_cookie_attrs``): гашение без флага ``Secure`` браузер
+# не применяет к secure-cookie (RFC 6265bis §5.6), то есть подписанный blob
+# оставался бы в браузере все 10 минут его срока (промт КАРМАНА #1218,
+# второй проход).
+
+
+def set_state_cookie(resp: Response, blob: str) -> None:
+    """Поставить cookie состояния ВК-входа."""
+    from ..oidc import vk_upstream
+
+    attrs = vk_upstream.oauth_state_cookie_attrs()
+    resp.set_cookie(
+        attrs["name"],
+        blob,
+        max_age=attrs["max_age"],
+        httponly=attrs["http_only"],
+        # cookie должна вернуться на top-level redirect от VK
+        samesite=attrs["same_site"],
+        secure=attrs["secure"],
+        domain=attrs["domain"],
+        path=attrs["path"],
+    )
+
+
+def clear_state_cookie(resp: Response) -> None:
+    """Гасить cookie состояния ВК-входа — тем же набором атрибутов."""
+    from ..oidc import vk_upstream
+
+    attrs = vk_upstream.oauth_state_cookie_attrs()
+    resp.delete_cookie(
+        attrs["name"],
+        path=attrs["path"],
+        domain=attrs["domain"],
+        secure=attrs["secure"],
+        httponly=attrs["http_only"],
+        samesite=attrs["same_site"],
+    )
 
 
 @router.get("/auth/vk/login")
@@ -328,20 +366,7 @@ async def vk_login(request: Request, next: str = "/"):  # noqa: A002 - query nam
         logger.warning("vk-login unavailable: %s", e)
         return RedirectResponse(f"{LOGIN_PATH}?error=vk_unavailable", status_code=302)
     resp = RedirectResponse(url, status_code=302)
-    resp.set_cookie(
-        vk_upstream.OAUTH_STATE_COOKIE,
-        blob,
-        max_age=vk_upstream.OAUTH_STATE_TTL,
-        httponly=True,
-        samesite="lax",  # cookie должна вернуться на top-level redirect от VK
-        secure=get_session_cookie_secure(),
-        # Кука обязана пережить переезд между поддоменами: вход можно начать с
-        # сервисного поддомена (кнопка «Войти через ВК» относительная), а
-        # callback по устройству единого входа ВСЕГДА приземляется на issuer.
-        # Расширение домена ничего не ослабляет: blob подписан HMAC и живёт
-        # 10 минут (app/oidc/vk_upstream.py).
-        domain=get_session_cookie_domain(),
-    )
+    set_state_cookie(resp, blob)
     return resp
 
 
@@ -398,9 +423,10 @@ async def vk_callback(
     except vk_upstream.VkUpstreamError as e:
         return _fail("vk_upstream", str(e))
 
-    # domain обязан совпасть с тем, на который куку ставили (см. vk_login),
-    # иначе браузер удалит не ту куку, а исходная доживёт свои 10 минут.
-    resp.delete_cookie(vk_upstream.OAUTH_STATE_COOKIE, domain=get_session_cookie_domain())
+    # domain обязан совпасть с тем, на который куку ставили (см. vk_login), и
+    # набор атрибутов — тем же (иначе браузер не применит удаление к
+    # secure-cookie, см. clear_state_cookie).
+    clear_state_cookie(resp)
     return resp
 
 

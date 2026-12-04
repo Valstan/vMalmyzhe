@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
-import { notFound } from 'next/navigation'
 
 import { parseFeedPageNumber } from '../../../../../lib/pageNumber'
+import { requireFeedPageNumber } from '../../_feedPage'
 import { NewsView } from '../../../_views/NewsView'
 
 // Пагинация ленты: /news/page/2, /news/page/3, … (страница 1 — сам /news). ISR.
@@ -16,15 +16,11 @@ type Args = { params: Promise<{ n: string }> }
 // Правило «номер страницы пагинации ленты — каноничное целое от второго» —
 // одно на проект (lib/pageNumber::parseFeedPageNumber): прежде та же проверка
 // жила копией в этом маршруте и в маршруте пагинации рубрики (промт КАРМАНА #789).
-const pageOf = (n: string): number => {
-  const page = parseFeedPageNumber(n)
-  if (page === undefined) notFound()
-  return page
-}
-
+// «А если номера нет — 404» — тоже одно место (`news/_feedPage.ts`): прежде
+// в каждом маршруте был свой `pageOf` (промт КАРМАНА #1218, второй проход).
 export default async function NewsPageN({ params }: Args) {
   const { n } = await params
-  const page = pageOf(n)
+  const page = requireFeedPageNumber(n)
   return <NewsView page={page} />
 }
 
