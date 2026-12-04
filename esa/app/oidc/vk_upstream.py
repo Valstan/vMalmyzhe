@@ -150,6 +150,70 @@ def build_vk_authorize(next_url: str) -> Tuple[str, str]:
     return url, blob
 
 
+# ---------------------------------------------------------------------------
+# Приведение профиля ВК к виду, с которым работает сервис — ОДНО место
+# ---------------------------------------------------------------------------
+#
+# Причина (промт КАРМАНА #1218). Ответ ВК — ИЗВНЕ: значения приходят такими,
+# какими их прислал сервис, и разбор профиля брал их как есть:
+#
+#   * ``email.strip()`` — на НЕ-строке (число, объект) → ``AttributeError``;
+#   * ``" ".join(...)`` по имени — на не-строке → ``TypeError``;
+#   * ``int(user_id)`` — на мусоре → ``ValueError``.
+#
+# Ни одно из исключений не ловилось: маршрут ``/auth/vk/callback`` ловит только
+# ``VkUpstreamError``/``VkAccountDisabled`` — то есть человек, который только
+# что правильно нажал «Войти через ВК», получал «сервер сломался» вместо входа.
+# Тот же класс, что закрыт в промте КАРМАНА #1031 (не-объектный ответ ВК) и
+# в промте КАРМАНА #412 на портале (нестроковое значение от источника роняло
+# доставку целиком).
+#
+# Правило одно на сервис: значение извне приводится к ожидаемому виду в одном
+# месте, а мусорное поле — это «поля нет», а не падение. Отказ по существу —
+# только ``user_id``: без него аккаунт не опознать.
+
+
+def _external_text(value: Any) -> str:
+    """Текст из внешнего значения: строка — по краям обрезанная, не строка — пусто."""
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _external_int(value: Any) -> Optional[int]:
+    """Целое из внешнего значения: число или числовая строка; иначе — ``None``.
+
+    ``bool`` — не число (в Python ``True`` это ``1``): идентификатор аккаунта
+    из булева значения не бывает, а молча принять его — значит опознать не
+    того человека.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value
+    if isinstance(value, str):
+        raw = value.strip()
+        if raw.lstrip("-").isdigit():
+            return int(raw)
+    return None
+
+
+def _vk_profile(user: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Профиль ВК, приведённый к виду, с которым работает сервис.
+
+    ``None`` — опознать аккаунт не по чему (``user_id`` не число). Иначе профиль
+    с теми же полями, что и у ВК, но заведомо строковыми (кроме ``user_id``).
+    Повторный вызов на уже приведённом профиле ничего не меняет.
+    """
+    vk_id = _external_int(user.get("user_id"))
+    if vk_id is None:
+        return None
+    return {
+        "user_id": vk_id,
+        "email": _external_text(user.get("email")) or None,
+        "first_name": _external_text(user.get("first_name")),
+        "last_name": _external_text(user.get("last_name")),
+    }
+
+
 async def _post_vk_json(
     client: httpx.AsyncClient,
     url: str,
@@ -225,7 +289,11 @@ async def exchange_vk_code(
 async def fetch_vk_user(
     access_token: str, *, client: Optional[httpx.AsyncClient] = None
 ) -> Dict[str, Any]:
-    """Профиль по access_token: ``{user_id, first_name, last_name, email?}``."""
+    """Профиль по access_token: ``{user_id, first_name, last_name, email?}``.
+
+    Значения приведены к ожидаемому виду (см. ``_vk_profile``): мусорное поле —
+    это «поля нет», а не падение на публичном входе.
+    """
     own = client is None
     client = client or httpx.AsyncClient(timeout=15)
     try:
@@ -241,7 +309,8 @@ async def fetch_vk_user(
     user = body.get("user")
     if not isinstance(user, dict):
         user = {}
-    if status != 200 or not user.get("user_id"):
+    profile = _vk_profile(user)
+    if status != 200 or profile is None:
         # Отказ называет свой факт — как на обмене кода (правило #1031):
         # сначала то, что ответил ВК (``error_description``/``error``), а если
         # ВК ничего не сказал — HTTP-статус; при ответе 200 без профиля — и это.
@@ -253,9 +322,15 @@ async def fetch_vk_user(
         # вклада в журнал вёл не туда.
         reason = body.get("error_description") or body.get("error")
         if not reason:
-            reason = "в ответе нет профиля" if status == 200 else f"HTTP {status}"
+            if status != 200:
+                reason = f"HTTP {status}"
+            elif user.get("user_id"):
+                # Идентификатор есть, но опознать его нечем — мусорное значение.
+                reason = "user_id не число"
+            else:
+                reason = "в ответе нет профиля"
         raise VkUpstreamError(f"VK не вернул профиль пользователя: {reason}")
-    return user
+    return profile
 
 
 # ---------------------------------------------------------------------------
@@ -325,11 +400,18 @@ async def _find_by_vk_user_id(session, vk_id: int) -> Optional[RadarUser]:
 
 async def find_or_create_user(session, vk_user: Dict[str, Any]) -> RadarUser:
     """vk_user_id → существующий (+ дозаполнение email); по verified-email →
-    привязка; иначе новый."""
-    vk_id = int(vk_user["user_id"])
-    email = (vk_user.get("email") or "").strip() or None
+    привязка; иначе новый.
+
+    Профиль приводится к ожидаемому виду тем же правилом, что и на границе
+    (``_vk_profile``): значения извне не могут уронить маршрут.
+    """
+    profile = _vk_profile(vk_user)
+    if profile is None:
+        raise VkUpstreamError("VK не вернул профиль пользователя: user_id не число")
+    vk_id = profile["user_id"]
+    email = profile["email"]
     name = (
-        " ".join(p for p in (vk_user.get("first_name"), vk_user.get("last_name")) if p).strip()
+        " ".join(p for p in (profile["first_name"], profile["last_name"]) if p).strip()
         or None
     )
 

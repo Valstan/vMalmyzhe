@@ -48,6 +48,28 @@ describe('правило базового URL — одно место (lib/site.
     vi.stubEnv('NEXT_PUBLIC_SERVER_URL', 'https://portal.example')
     expect(configuredServerUrl()).toBe('https://portal.example')
   })
+
+  it('адрес, который не разбирается, — «не задан» (а не 500 на каждой странице)', () => {
+    // Причина (промт КАРМАНА #1218). Значение бралось как есть, и опечатка в
+    // prod-env («вмалмыже.рф» без схемы) доезжала до `new URL(SITE_URL)` в
+    // `app/(frontend)/layout.tsx` — который БРОСАЕТ, то есть 500 на КАЖДОЙ
+    // странице сайта (metadataBase). Теперь такое значение — «не задан».
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', 'вмалмыже.рф')
+    expect(configuredServerUrl()).toBe('')
+    expect(siteBaseUrl('https://other.example')).toBe('https://other.example')
+  })
+
+  it('адрес с query — тоже «не задан» (это не адрес страницы)', () => {
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', 'https://portal.example/?x=1')
+    expect(configuredServerUrl()).toBe('')
+  })
+
+  it('заданный адрес возвращается как есть (вид канонических адресов не меняем)', () => {
+    // Значение НЕ канонизируется: punycode, снятие хвостового слэша и прочее —
+    // дело вызывающего. Здесь меняется только «не задано» вместо мусора.
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', 'https://вмалмыже.рф/')
+    expect(configuredServerUrl()).toBe('https://вмалмыже.рф/')
+  })
 })
 
 // Копия правила не должна вернуться: пока каждая копия читала env сама по
