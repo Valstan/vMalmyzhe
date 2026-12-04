@@ -599,6 +599,32 @@ async def test_logout_rejects_post_logout_uri_with_backslash(client, make_user, 
     assert resp.headers["location"].startswith("/")
 
 
+async def test_logout_returns_to_client_origin_with_default_port(client, make_user, make_oauth_client):
+    """Возврат после выхода узнаёт клиента и при ЯВНОМ порте по умолчанию.
+
+    Причина (промт КАРМАНА #1160). Браузер (WHATWG) убирает порт по умолчанию
+    из origin: origin ``https://client.example:443`` — это
+    ``https://client.example``. Наш разбор origin (``service._origin``) порт
+    оставлял, и адрес с явным «:443» не совпадал с зарегистрированным
+    ``redirect_uri`` — то есть возврат после выхода отклонялся, и человек
+    нажимал «Выйти из всех сервисов» и попадал на страницу входа ЕСА вместо
+    своего сайта. Ровно тот класс, что закрывался для кириллического хоста
+    (промт КАРМАНА #911): значение прочитано не так, как его читает браузер.
+    """
+    await make_user()
+    await make_oauth_client(client_id="client-a", redirect_uris=[REDIRECT])
+    await client.post("/api/auth/login", json={"login": "user1", "password": "secret-pass"})
+    resp = await client.get(
+        "/oidc/logout",
+        params={
+            "client_id": "client-a",
+            "post_logout_redirect_uri": "https://client.example:443/bye",
+        },
+    )
+    assert resp.status_code == 302
+    assert resp.headers["location"].startswith("https://client.example:443/bye")
+
+
 async def test_logout_with_broken_port_is_not_500(client, make_user, make_oauth_client):
     """Битый порт в адресе возврата — обычный отказ, а не 500.
 

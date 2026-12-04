@@ -735,6 +735,16 @@ def _origin(url: str) -> str:
 
     Хост, который привести нельзя (IPv6, непригодная метка), берём как есть —
     иначе origin стал бы пустым и право возврата сузилось бы.
+
+    ⚠️ Порт по умолчанию — тот же origin, что и без порта (промт КАРМАНА
+    #1160). Браузер (WHATWG) убирает 443 у ``https`` и 80 у ``http``:
+    origin ``https://portal.example:443`` — это ``https://portal.example``.
+    Наш гард оставлял «:443», и адрес с явным портом по умолчанию не совпадал
+    с зарегистрированным ``redirect_uri`` — то есть возврат после выхода
+    отклонялся, и человек нажимал «Выйти» и попадал на страницу входа ЕСА
+    вместо своего сайта. Ровно тот класс, что закрывался для кириллического
+    хоста (промт КАРМАНА #911): значение прочитано не так, как его читает
+    браузер.
     """
     from urllib.parse import urlsplit
 
@@ -750,7 +760,10 @@ def _origin(url: str) -> str:
     if scheme not in ("https", "http") or not host:
         return ""
     host = ascii_host(host) or host.lower()
-    return f"{scheme}://{host}:{port}" if port else f"{scheme}://{host}"
+    # Порт по умолчанию — как у браузера: origin без него (см. докстринг).
+    if port is None or (scheme == "https" and port == 443) or (scheme == "http" and port == 80):
+        return f"{scheme}://{host}"
+    return f"{scheme}://{host}:{port}"
 
 
 def post_logout_redirect_allowed(client: Optional[OAuthClient], uri: str) -> bool:
