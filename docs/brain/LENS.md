@@ -87,6 +87,7 @@
 редактор ──► /admin (Payload Admin) ──► PostgreSQL
 владелец ──► лента hotline (телефон) ──► агент ──► PR/письмо Мозгу
 КАРМАН ──► GET /api/prompts/section?project=vMalmyzhe ──► промты раздела
+мы ──► POST /api/prompts/section {project, id, archived:true} ──► архив раздела (= «сделано»)
 Мозг (brain_matrica) ──► ../brain_matrica/mailboxes/vMalmyzhe/from-brain/ (только чтение)
 мы ──► mailbox/to-brain/*.md (письма Мозгу)
 ```
@@ -189,6 +190,14 @@
 - **Секреты.** Ключи комнаты КАРМАНА и прод-секреты живут **вне репозитория**
   (prod-env на машине, `web/.env` локально). Зеркало и выдача идут по паспорту
   (ADR-0012): сессией по OIDC из раннера, а не комнатным токеном с бокса.
+- **Промты раздела.** Раздел `vmalmyzhe` в КАРМАНе — источник заданий: проект
+  читает `GET /api/prompts/section?project=vMalmyzhe` (живые) и
+  `?archived=1` (архивные), а **архивирует свой промт сам** —
+  `POST /api/prompts/section` с телом `{project, id, archived: true}` и токеном
+  раздела (`PROMPTS_TOKEN_VMALMYZHE` в нашей комнате КАРМАНА). Правило: **архив =
+  «сделано»** (слитый PR), а не «взял в работу»; шаг закреплён в
+  `.claude/commands/close_session.md`. Границы две — имя раздела И владелец:
+  чужой промт не архивируется (04.12 закрыт весь раздел: живых 0, архивных 28).
 
 ### 4.3. Точки входа кода (для разведчика)
 
