@@ -12,6 +12,7 @@ import { safeHref } from '../../../lib/redirectTarget'
 import { SITE_NAME, SITE_URL } from '../../../lib/site'
 import { decodeSlugParam } from '../../../lib/slugParam'
 import { degraded, withRetry } from '../../../lib/withRetry'
+import { hasInlineMedia } from '../../../lib/ingest'
 import { RichText } from '../../../lib/RichText'
 import { PostGallery } from '../components/PostGallery'
 import { formatPostDate, postVisibleDate } from '../../../lib/format'
@@ -46,16 +47,11 @@ async function getPost(slug: string): Promise<PostDoc | null> {
 
 // Есть ли картинки, встроенные в текст (upload-узлы)? Новые посты (с 05.08)
 // ingest кладёт фото внутрь текста; старые — только в gallery скопом в конце.
-function hasInlineMedia(content: unknown): boolean {
-  const walk = (node: unknown): boolean => {
-    if (!node || typeof node !== 'object') return false
-    const n = node as { type?: unknown; children?: unknown[] }
-    if (n.type === 'upload') return true
-    if (Array.isArray(n.children)) return n.children.some(walk)
-    return false
-  }
-  return walk((content as { root?: unknown } | null | undefined)?.root)
-}
+//
+// Правило — ОДНО место на портал (`lib/ingest.ts::hasInlineMedia`): прежде
+// обход дерева lexical был написан здесь копией правила `contentMediaIds`, и
+// копия копии разъезжалась бы (правка в одной не доезжала до другой) —
+// ровно тот дефект, что проект закрывал уже много раз (промт КАРМАНА #1260).
 
 export async function postMeta(slug: string): Promise<Metadata> {
   try {
