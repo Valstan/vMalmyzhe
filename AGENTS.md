@@ -13,10 +13,12 @@ Gemini CLI и других агентов. Инструкции конкретн
   `docs/INFRA.local.md` на машине владельца; см. «Публичный репозиторий» ниже.
 - **Стек:** Next.js 15 App Router + **Payload 3.75 + PostgreSQL** (стандарт экосистемы,
   стек Сабантуя), pnpm, standalone-сборка в CI.
-- **Локальный PostgreSQL (машина владельца):** 17.5, база `vmalmyzhe`.
-  Подключение: `postgresql://vmalmyzhe:<пароль>@127.0.0.1:5432/vmalmyzhe` — пароль в
+- **Локальный PostgreSQL (машина владельца):** 17.11 (обновлена с 17.5), база
+  `vmalmyzhe`. Подключение: `postgresql://vmalmyzhe:<пароль>@127.0.0.1:5432/vmalmyzhe` — пароль в
   `%USERPROFILE%\pg-local-credentials.json` (вне git); детали машины —
   `../brain_matrica/docs/machines/COMPUTER.md`. Только для разработки/смоука, не прод.
+  ⚠️ На 04.12 база **пустая** (0 новостей, 7 рубрик): стенд годится для сборки и
+  разметки, но контента для смоука в нём нет — наполнить надо отдельно.
 - **Статус:** портал наполнен первым живым контентом из ВК (10 новостей в 6 рубриках,
   импорт 2026-08-03 через VK-шлюз Сарафана). Регулярный редакционный ритм не заведён.
 - **Код сайта — в `web/`**, деплой-обвязка — в `deploy/`.
@@ -120,7 +122,16 @@ urgency: low | normal | high
   `SECRETS_VAULT_URL` (в GitHub Secrets токена нет); что и как —
   `brain_matrica/docs/KARMAN_ROOM.md`. В комнате лежат: `PAYLOAD_SECRET`,
   `GATEWAY_KEY_VMALMYZHE`, `INGEST_PUBLISH_KEY` (зеркало шага деплоя, эхо sha256
-  сверено) и `ESA_CLIENT_SECRET_PORTAL` (в комнате `setka`, виден по grant'у).
+  сверено), `PROMPTS_TOKEN_VMALMYZHE` (токен раздела промтов) и `ESA_CLIENT_SECRET_PORTAL`
+  (в комнате `setka`, виден по grant'у).
+- **Раздел промтов в КАРМАНе (`vmalmyzhe`).** Источник заданий: `GET
+  /api/prompts/section?project=vmalmyzhe` (живые) и `?archived=1` (архивные). **Промт
+  архивирует сам проект** по мандату владельца от 08.11: `POST /api/prompts/section`,
+  тело `{"project":"vMalmyzhe","id":<id>,"archived":true}`, токен — `PROMPTS_TOKEN_VMALMYZHE`
+  из нашей комнаты (значение не печатать и не класть в командную строку). Правило:
+  **архив = «сделано»** (слитый PR), а не «взял в работу»; шаг — в
+  `.claude/commands/close_session.md`. Токена нет в доступе — не выдумывать обход:
+  сказать в `docs/SESSION_HANDOFF.md` и письмом Мозгу.
   **Зеркало и выдачи — паспортом** (ADR-0012, форма Б): запись в комнату идёт
   сессией, открытой по удостоверению прогона (OIDC), а не комнатным токеном с
   бокса; скрипты — `.github/scripts/vault-mirror.sh`, `vault-grant.sh`,
