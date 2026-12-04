@@ -26,9 +26,16 @@ Python) ВЫБРАСЫВАЕТ ASCII-табуляцию и перевод стр
 Правило (одно на сервис):
 
 - значение с управляющим символом — не адрес возврата: в дефолт;
+- значение с обратным слэшем — тоже не адрес возврата: в дефолт (браузер
+  считает обратный слэш разделителем наравне с прямым, а ``urlsplit`` — нет,
+  то есть адрес с обратным слэшем наш гард считал «своим», а браузер уводил
+  человека на чужой дом — промт КАРМАНА #1149);
 - относительный путь — только ``/…`` и не ``//…`` (протокол-относительный);
-- обратный слэш — мимо (браузер считает его разделителем наравне с прямым);
 - абсолютный адрес — только на хост, который делит с нами сессионную куку.
+
+Правило «значение непригодно» — одно место на сервис: ``is_unsafe_value``
+(управляющие символы + обратный слэш). На портале то же самое одним куском
+(``web/src/lib/redirectTarget.ts::isUnsafeValue``).
 """
 
 from __future__ import annotations
@@ -48,6 +55,32 @@ CONTROL_CHARS = re.compile(r"[\x00-\x1f\x7f]")
 def has_control_chars(value: str) -> bool:
     """Есть ли в значении управляющий символ (его выбросит разбор адреса)."""
     return bool(CONTROL_CHARS.search(value))
+
+
+def has_backslash(value: str) -> bool:
+    """Есть ли в значении обратный слэш (браузер считает его разделителем)."""
+    return "\\" in value
+
+
+def is_unsafe_value(value: str) -> bool:
+    """Значение, из которого разбор адреса может получить адрес чужого дома.
+
+    Одно правило на сервис (промт КАРМАНА #1149) — и управляющие символы, и
+    обратный слэш. Раньше обратный слэш ловили только в ОТНОСИТЕЛЬНОМ пути, а
+    в абсолютном адресе он проходил: браузер (WHATWG) считает обратный слэш
+    разделителем наравне с прямым, то есть
+
+        new URL('https://evil.example\\@our.host/steal') → host = evil.example
+
+    а ``urlsplit`` (Python) берёт хост по последнему «@»:
+
+        urlsplit('https://evil.example\\@our.host/steal').hostname → 'our.host'
+
+    То есть адрес, который наш гард считал «своим», уводил человека на чужой
+    дом — мимо зоны сессионной куки. На портале то же правило одним куском
+    (``web/src/lib/redirectTarget.ts::isUnsafeValue``).
+    """
+    return has_control_chars(value) or has_backslash(value)
 
 
 def _cookie_domain_suffix() -> Optional[str]:
@@ -123,11 +156,13 @@ def safe_next(next_url: Optional[str]) -> str:
     fallback = get_default_landing()
     if not next_url:
         return fallback
-    # Управляющий символ — значение непригодно ЦЕЛИКОМ: разбор адреса его
-    # выбросит, а по остатку получится адрес чужого дома.
-    if has_control_chars(next_url):
+    # Значение непригодно ЦЕЛИКОМ: разбор адреса выбросит управляющий символ,
+    # а обратный слэш переиначит (браузер считает его разделителем) — по
+    # остатку получится адрес чужого дома. Правило ОДНО на сервис:
+    # is_unsafe_value (управляющие символы + обратный слэш).
+    if is_unsafe_value(next_url):
         return fallback
-    if next_url.startswith("/") and not next_url.startswith("//") and "\\" not in next_url:
+    if next_url.startswith("/") and not next_url.startswith("//"):
         return next_url
     if next_url.startswith("http://") or next_url.startswith("https://"):
         try:
@@ -164,7 +199,7 @@ def absolutize_next(next_url: Optional[str], origin_host: Optional[str]) -> str:
     if next_url and (next_url.startswith("http://") or next_url.startswith("https://")):
         return safe_next(next_url)
     path = next_url if (next_url and next_url.startswith("/")) else fallback
-    if has_control_chars(path) or path.startswith("//") or "\\" in path:
+    if is_unsafe_value(path) or path.startswith("//"):
         path = fallback
     if origin_host and _host_shares_session(origin_host):
         return f"https://{origin_host.strip().rstrip('.')}{path}"
@@ -174,6 +209,8 @@ def absolutize_next(next_url: Optional[str], origin_host: Optional[str]) -> str:
 __all__ = [
     "CONTROL_CHARS",
     "absolutize_next",
+    "has_backslash",
     "has_control_chars",
+    "is_unsafe_value",
     "safe_next",
 ]

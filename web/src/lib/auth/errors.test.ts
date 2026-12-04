@@ -35,6 +35,23 @@ describe('authErrorText — тексты отказов', () => {
 // аккаунты), и логин короче трёх знаков. Называть их при отказе по входу —
 // неправда: человек читал бы про свои данные то, чего о них никто не
 // утверждал (промт КАРМАНА #544).
+// Код отказа приходит из query публичной страницы входа — то есть ИЗВНЕ.
+//
+// Причина (промт КАРМАНА #1149). Карта кодов — обычный объект, поэтому поиск
+// по ней цеплял НАСЛЕДОВАННЫЕ от Object.prototype значения: «?error=constructor»
+// давал функцию Object, «?error=__proto__» — объект. Текст отказа рисуется на
+// странице, а объект как текст рендера — падение публичной страницы входа
+// («Objects are not valid as a React child»).
+describe('authErrorText — код отказа из адресной строки', () => {
+  it('унаследованное имя — обычный запасной текст, а не объект', () => {
+    for (const code of ['constructor', '__proto__', 'toString', 'valueOf', 'hasOwnProperty']) {
+      const text = authErrorText(code)
+      expect(typeof text).toBe('string')
+      expect(text).toBeTruthy()
+    }
+  })
+})
+
 describe('authErrorText — требования регистрации только для регистрации', () => {
   it('при входе — без требований регистрации', () => {
     const text = authErrorText('invalid_request', 'login')

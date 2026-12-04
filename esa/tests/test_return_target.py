@@ -101,6 +101,58 @@ def test_ordinary_values_still_pass():
     assert safe_next("https://evil.example/steal") == get_default_landing()
 
 
+# Обратный слэш в АБСОЛЮТНОМ адресе (промт КАРМАНА #1149).
+#
+# Почему это не «уже закрыто». Обратный слэш гард ловил — но только в
+# ОТНОСИТЕЛЬНОМ пути («/\\evil.example»). В абсолютном адресе он проходил, а
+# там он опаснее всего: браузер (WHATWG) считает обратный слэш разделителем
+# наравне с прямым, то есть
+#
+#     new URL('https://evil.example\\@our.host/steal')  →  host = evil.example
+#
+# а ``urlsplit`` (Python) берёт хост по последнему «@»:
+#
+#     urlsplit('https://evil.example\\@our.host/steal').hostname → 'our.host'
+#
+# То есть наш гард считал адрес «своим» (хост в зоне сессионной куки), а
+# браузер ушёл бы на чужой дом — мимо зоны куки. На портале тот же приём
+# закрыт («web/src/lib/redirectTarget.ts»: управляющие символы И обратный
+# слэш).
+BACKSLASH_TARGETS = [
+    "https://evil.example\\@xn--80adkdyec4j.xn--p1ai/steal",
+    "https://evil.example\\@portal.example/",
+]
+
+
+def test_backslash_in_absolute_url_is_not_a_return_target(monkeypatch):
+    """Обратный слэш в абсолютном адресе — не адрес возврата (в дефолт)."""
+    monkeypatch.setenv("ESA_SESSION_COOKIE_DOMAIN", ".xn--80adkdyec4j.xn--p1ai")
+    for raw in BACKSLASH_TARGETS:
+        assert safe_next(raw) == get_default_landing(), raw
+
+
+def test_backslash_does_not_survive_absolutize(monkeypatch):
+    """Тот же гард на входе ВК-входа (там ``next`` приходит прямо из query)."""
+    monkeypatch.setenv("ESA_SESSION_COOKIE_DOMAIN", ".xn--80adkdyec4j.xn--p1ai")
+    for raw in BACKSLASH_TARGETS:
+        assert absolutize_next(raw, "вход.вмалмыже.рф") == get_default_landing(), raw
+        assert "\\" not in absolutize_next(raw, None), raw
+
+
+def test_parser_sees_a_foreign_host_where_our_guard_saw_our_own_host(monkeypatch):
+    """Наглядно: браузер и urlsplit считают хост по-разному.
+
+    Значение ниже — адрес чужого дома для браузера и адрес нашего хоста для
+    Python. Пока гард смотрел на ``urlsplit``, такой адрес проходил как
+    «свой».
+    """
+    raw = "https://evil.example\\@xn--80adkdyec4j.xn--p1ai/steal"
+    assert urlsplit(raw).hostname == "xn--80adkdyec4j.xn--p1ai"
+    # А гард обязан такое значение отбросить.
+    monkeypatch.setenv("ESA_SESSION_COOKIE_DOMAIN", ".xn--80adkdyec4j.xn--p1ai")
+    assert safe_next(raw) == get_default_landing()
+
+
 def test_the_rule_lives_in_one_module():
     """Правило «куда ведёт возврат» — одно место на сервис.
 

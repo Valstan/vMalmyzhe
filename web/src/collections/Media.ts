@@ -5,6 +5,7 @@ import { fileURLToPath } from 'url'
 
 import { adminOrEditor } from '../access/adminOrEditor'
 import { anyone } from '../access/anyone'
+import { rejectSvgUpload } from '../hooks/rejectSvgUpload'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -23,6 +24,13 @@ export const Media: CollectionConfig = {
   },
   admin: {
     defaultColumns: ['filename', 'alt', 'updatedAt'],
+  },
+  hooks: {
+    // SVG не храним (промт КАРМАНА #1149): `mimeTypes: ['image/*']` SVG
+    // пропускает (allow-list проверяется префиксом), а правило «SVG не
+    // храним» держала только граница доставки. Правило одно на портал —
+    // lib/mediaTypes.ts.
+    beforeChange: [rejectSvgUpload],
   },
   fields: [
     {

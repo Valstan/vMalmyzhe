@@ -40,6 +40,7 @@ from ..config import (
 )
 from ..hostnames import ascii_host
 from ..models import OAuthAuthCode, OAuthClient, OAuthRefreshToken, RadarUser
+from ..return_target import is_unsafe_value
 from .keys import get_kid, get_public_jwks, get_signing_key
 
 logger = logging.getLogger(__name__)
@@ -722,11 +723,23 @@ def _origin(url: str) -> str:
     а сравнение считало их разными: возврат после выхода отклонялся, и человек
     вместо своего сайта попадал на страницу входа ЕСА.
 
+    ⚠️ Значение с управляющим символом или обратным слэшем — не адрес
+    (промт КАРМАНА #1149). Браузер (WHATWG) считает обратный слэш разделителем
+    хоста наравне с прямым, а ``urlsplit`` — нет: у
+    «https://evil.example\\@our.host/» Python берёт хост по последнему «@»
+    («our.host»), а браузер — «evil.example». То есть origin, посчитанный
+    Python'ом, мог совпасть с origin'ом клиента — и возврат после выхода
+    уводил человека на чужой дом. Правило «значение непригодно» — одно место
+    на сервис (``app/return_target.py::is_unsafe_value``), как и на портале
+    (``web/src/lib/redirectTarget.ts``).
+
     Хост, который привести нельзя (IPv6, непригодная метка), берём как есть —
     иначе origin стал бы пустым и право возврата сузилось бы.
     """
     from urllib.parse import urlsplit
 
+    if is_unsafe_value(url or ""):
+        return ""
     try:
         parts = urlsplit((url or "").strip())
         scheme = parts.scheme

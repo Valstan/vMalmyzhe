@@ -34,6 +34,20 @@ const REGISTER_ONLY_ERRORS: Record<string, string> = {
   invalid_request: 'Проверьте логин и пароль: логин — латиницей, пароль — от 8 знаков.',
 }
 
+// Поиск кода отказа — ТОЛЬКО среди СОБСТВЕННЫХ свойств карты (промт КАРМАНА #1149).
+//
+// Причина. Карта кодов — обычный объект, поэтому `AUTH_ERRORS[code]` цеплял
+// значения, НАСЛЕДОВАННЫЕ от Object.prototype: код «constructor» давал функцию
+// Object, код «__proto__» — объект. А код приходит из query публичной страницы
+// входа, то есть из URL («/login?error=__proto__»). Текст отказа React рисует
+// на странице, а объект как текст рендера — падение публичной страницы входа
+// («Objects are not valid as a React child»).
+//
+// Правило: неизвестный код — запасной текст. Наследованное имя — тоже
+// неизвестный код.
+const ownErrorText = (map: Record<string, string>, code: string): string | undefined =>
+  Object.hasOwn(map, code) ? map[code] : undefined
+
 export const authErrorText = (
   code: string | null,
   mode: 'login' | 'register' = 'login',
@@ -41,7 +55,7 @@ export const authErrorText = (
   if (!code) return null
   const text =
     mode === 'register'
-      ? (REGISTER_ONLY_ERRORS[code] ?? AUTH_ERRORS[code])
-      : AUTH_ERRORS[code]
+      ? (ownErrorText(REGISTER_ONLY_ERRORS, code) ?? ownErrorText(AUTH_ERRORS, code))
+      : ownErrorText(AUTH_ERRORS, code)
   return text ?? AUTH_ERRORS.unavailable ?? null
 }
