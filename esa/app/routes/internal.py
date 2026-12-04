@@ -37,14 +37,13 @@ from ..accounts import (
 )
 from ..auth import (
     session_cookie,
-    session_fragment,
     verify_login_password,
-    verify_session_token,
 )
 from ..clock import utcnow
 from ..config import get_internal_token
 from ..db import session_scope
 from ..services_catalog import get_services
+from ..session import resolve_session
 from ._errors import account_error_response
 
 logger = logging.getLogger(__name__)
@@ -192,30 +191,16 @@ async def internal_me(
 ):
     """Кто вошёл — по сессионному токену ЕСА."""
     require_internal_access(request)
-    if not x_esa_session:
+    # Правило «токен → кто вошёл» — ОДНО место на сервис
+    # (``app/session.py::resolve_session``): тем же, что и миддлваре страниц.
+    # Раньше оно было написано здесь копией (разбор токена, проверка активности
+    # и сверка фрагмента хэша пароля), и копия копии разошлась бы так же, как
+    # расходились остальные: одна из копий забыла бы про ``pf`` — и смена
+    # пароля перестала бы гасить старую сессию (промт КАРМАНА #1160).
+    user, _ = await resolve_session(x_esa_session)
+    if user is None:
         raise HTTPException(status_code=401, detail="Not authenticated")
-    payload = verify_session_token(x_esa_session)
-    if not payload:
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    try:
-        uid = int(payload.get("uid", 0))
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=401, detail="Not authenticated")
-    async with session_scope() as session:
-        from sqlalchemy import select
-
-        from ..models import RadarUser
-
-        user = (
-            await session.execute(select(RadarUser).where(RadarUser.id == uid))
-        ).scalar_one_or_none()
-        if user is None or not user.is_active:
-            raise HTTPException(status_code=401, detail="Not authenticated")
-        # Смена пароля гасит старые сессии (фрагмент хэша в токене).
-        if payload.get("pf") != session_fragment(user):
-            raise HTTPException(status_code=401, detail="Not authenticated")
-        identity = user.identity_dict()
-    return {"user": identity}
+    return {"user": user.identity_dict()}
 
 
 @router.get("/services")

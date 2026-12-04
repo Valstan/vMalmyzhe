@@ -16,8 +16,10 @@ import {
   selectStaleMediaIds,
   titleFromText,
   type IncomingVideo,
+  type PostDocLike,
 } from '../../../../lib/ingest'
 import { collectReferencedMediaIds } from '../../../../lib/mediaReferences'
+import { PAGE_SIZE, readAllPages } from '../../../../lib/pagination'
 import { gatewayKey, publishKey } from '../../../../lib/ingestKeys'
 
 // Ingest-эндпойнт контент-конвейера (M0, news-portal-concept §3).
@@ -68,9 +70,10 @@ const MAX_IMAGE_BYTES = 15 * 1024 * 1024
 const FETCH_TIMEOUT_MS = 20_000
 
 // Окно и глубина просмотра для поиска дубля по заголовку. Окно — неделя (как
-// и раньше), глубина — предохранитель: постов за неделю на портале единицы.
+// и раньше). Глубина просмотра — не потолок: посты окна читаются ЦЕЛИКОМ,
+// постранично (lib/pagination.ts — то же правило, что рубрики, баннеры, карта
+// сайта и ссылки на медиа; промт КАРМАНА #1160).
 const DEDUP_WINDOW_DAYS = 7
-const DEDUP_SCAN_LIMIT = 200
 
 // Право публиковать — отдельный секрет, не тот, которым авторизуется доставка.
 // Чтение обоих ключей — ОДНО место (`lib/ingestKeys.ts`): правило «значение
@@ -209,18 +212,30 @@ export async function POST(request: Request): Promise<NextResponse> {
   // Выборка — по окну даты, а не по точному заголовку: `equals` в Postgres
   // сравнивает строки регистрозависимо, поэтому варианты «другой регистр» и
   // «лишний пробел» до сравнения в коде просто не доходили.
+  //
+  // Посты окна читаются ЦЕЛИКОМ, постранично — тем же правилом, что рубрики,
+  // баннеры, карта сайта и подсчёт ссылок на медиа (`lib/pagination.ts`, промт
+  // КАРМАНА #911). Раньше здесь стоял молчаливый потолок `limit: 200`: посты
+  // за пределом просто не попадали в скан, то есть дубль (одна и та же новость
+  // от другого паблика) переставал ловиться — тихо, без единой ошибки. Тот же
+  // класс, что проект закрывал для рубрик (#928) и баннеров (#963).
   if (!existingPost) {
     const weekAgo = new Date(
       Date.now() - DEDUP_WINDOW_DAYS * 24 * 3600 * 1000,
     ).toISOString()
-    const recent = await payload.find({
-      collection: 'posts',
-      where: { createdAt: { greater_than: weekAgo } },
-      draft: true,
-      sort: '-createdAt',
-      limit: DEDUP_SCAN_LIMIT,
+    const recent = await readAllPages<PostDocLike>(async (page) => {
+      const res = await payload.find({
+        collection: 'posts',
+        where: { createdAt: { greater_than: weekAgo } },
+        draft: true,
+        sort: '-createdAt',
+        limit: PAGE_SIZE,
+        page,
+        pagination: true,
+      })
+      return { docs: res.docs as PostDocLike[], totalPages: res.totalPages }
     })
-    const dup = findDuplicateByTitle(recent.docs, title, vkPostId)
+    const dup = findDuplicateByTitle(recent, title, vkPostId)
     if (dup) {
       warnings.push(`duplicate title of post ${dup.id} (${dup.source?.vkPostId}); skipped`)
       return NextResponse.json(

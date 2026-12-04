@@ -9,7 +9,8 @@ from __future__ import annotations
 
 import pytest
 
-from app.auth import session_cookie, verify_session_token
+from app.auth import hash_password, issue_session_token_for, session_cookie, verify_session_token
+from app.models import RadarUser
 
 INTERNAL_HEADERS = {"X-ESA-Internal-Token": "test-internal-token"}
 
@@ -383,6 +384,31 @@ async def test_internal_me_with_forged_session_token_is_401(client):
     resp = await client.get(
         "/internal/auth/me",
         headers={**INTERNAL_HEADERS, "X-ESA-Session": "forged.payload"},
+    )
+    assert resp.status_code == 401
+
+
+async def test_internal_me_refuses_session_after_password_change(client, session, make_user):
+    """Смена пароля гасит старую сессию и во внутреннем API.
+
+    Причина (промт КАРМАНА #1160). Правило «токен → кто вошёл» было написано
+    дважды: в ``app/session.py`` (миддлваре страниц) и копией здесь. Копия
+    копии разошлась бы так же, как остальные: одна из копий забыла бы про
+    сверку фрагмента хэша пароля (``pf``) — и смена пароля гасила бы сессию не
+    везде. Теперь правило одно (``app/session.py::resolve_session``), и оба
+    потребителя берут его оттуда.
+    """
+    user = await make_user()
+    token = issue_session_token_for(user)
+
+    # Пароль сменили — фрагмент хэша другой, старая сессия мертва.
+    row = await session.get(RadarUser, user.id)
+    row.password_hash = hash_password("другой-пароль")
+    await session.commit()
+
+    resp = await client.get(
+        "/internal/auth/me",
+        headers={**INTERNAL_HEADERS, "X-ESA-Session": token},
     )
     assert resp.status_code == 401
 

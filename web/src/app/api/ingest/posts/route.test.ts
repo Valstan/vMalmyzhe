@@ -119,20 +119,32 @@ const setupFind = () => {
       where,
       page,
       limit,
+      sort,
     }: {
       collection: string
       where?: Record<string, unknown>
       page?: number
       limit?: number
+      sort?: string
     }) => {
       if (collection === 'sections') return { docs: [], totalPages: 1 }
       const table = (db as unknown as Record<string, Row[]>)[collection] ?? []
       const matched = table.filter((row) => matches(row, where))
-      const size = limit ?? matched.length ?? 0
+      // Сортировка — как в базе: «-createdAt» = новые первыми. Подставная база
+      // обязана отвечать по тем же правилам, что и Payload (см. начало файла):
+      // без сортировки скан дублей видел бы посты в случайном порядке, и
+      // «потолок скана» нельзя было бы воспроизвести.
+      const sorted =
+        sort === '-createdAt'
+          ? [...matched].sort((a, b) =>
+              (b.createdAt ?? '').localeCompare(a.createdAt ?? ''),
+            )
+          : matched
+      const size = limit ?? sorted.length ?? 0
       const start = ((page ?? 1) - 1) * size
       return {
-        docs: matched.slice(start, start + size),
-        totalPages: Math.max(1, Math.ceil(matched.length / Math.max(size, 1))),
+        docs: sorted.slice(start, start + size),
+        totalPages: Math.max(1, Math.ceil(sorted.length / Math.max(size, 1))),
       }
     },
   )
@@ -438,14 +450,53 @@ describe('POST /api/ingest/posts', () => {
   })
 
   it('дубль по заголовку в другом регистре — пропускается', async () => {
+    // Дата — относительно «сейчас»: окно скана дублей неделя, и дата,
+    // «зашитая» в тест, однажды вышла бы за его край (тест краснел бы сам по
+    // себе, без всякой поломки).
     db.posts = [
       {
         id: 9,
         title: 'Открытие «умной» площадки',
-        createdAt: '2026-12-01T08:00:00.000Z',
+        createdAt: new Date(Date.now() - 3_600_000).toISOString(),
         source: { vkPostId: '-9_9' },
       },
     ]
+
+    const res = await deliver({
+      ...validPost,
+      title: 'ОТКРЫТИЕ «УМНОЙ» ПЛОЩАДКИ',
+    })
+    expect(res.status).toBe(200)
+    const json = await res.json()
+    expect(json.created).toBe(false)
+    expect(json.duplicateOf).toBe(9)
+    expect(create).not.toHaveBeenCalled()
+  })
+
+  it('дубль не теряется за пределом первой страницы скана', async () => {
+    // Причина (промт КАРМАНА #1160). Скан дублей по заголовку читал посты
+    // ОДНИМ запросом с молчаливым потолком `limit: 200`: посты за пределом
+    // просто не попадали в скан, то есть дубль (одна и та же новость от
+    // другого паблика) переставал ловиться — тихо, без единой ошибки. Ровно
+    // тот класс, что проект закрывал для рубрик (#928) и баннеров (#963):
+    // правило «выборка берётся целиком, постранично» — одно на проект
+    // (lib/pagination.ts), а до скана дублей оно не доехало.
+    const now = Date.now()
+    // 520 постов — больше одной страницы (PAGE_SIZE = 500).
+    const filler = Array.from({ length: 520 }, (_, i) => ({
+      id: 1000 + i,
+      title: `Новость ${i}`,
+      createdAt: new Date(now - (i + 1) * 60_000).toISOString(),
+      source: { vkPostId: `-f${i}_1` },
+    }))
+    // Дубль — самый старый в окне: сортировка «-createdAt» уводит его в конец.
+    const dup = {
+      id: 9,
+      title: 'Открытие «умной» площадки',
+      createdAt: new Date(now - 521 * 60_000).toISOString(),
+      source: { vkPostId: '-9_9' },
+    }
+    db.posts = [...filler, dup]
 
     const res = await deliver({
       ...validPost,

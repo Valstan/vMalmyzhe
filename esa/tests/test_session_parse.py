@@ -16,6 +16,7 @@ import hashlib
 import hmac
 import json
 import time
+from pathlib import Path
 
 from app.auth import _secret, session_cookie_name, session_fragment
 from app.b64 import b64e
@@ -89,3 +90,33 @@ async def test_session_without_iat_still_works(client, make_user):
 
     assert resp.status_code == 200
     assert "Вы уже вошли как" in resp.text
+
+
+# ---------------------------------------------------------------------------
+# Правило «токен → кто вошёл» — одно место на сервис
+# ---------------------------------------------------------------------------
+#
+# Причина (промт КАРМАНА #1160). Правило было написано ДВАЖДЫ: в
+# ``app/session.py`` (миддлваре страниц) и копией в
+# ``app/routes/internal.py`` (``/internal/auth/me``) — копия копия. Разойтись
+# они могли только в одну сторону: одна из копий забыла бы про сверку
+# фрагмента хэша пароля (``pf``), и смена пароля гасила бы старую сессию не
+# везде — то есть на странице входа ЕСА человек остался бы «узнанным» со
+# старой сессией. Ровно тот класс, что проект закрывал уже много раз.
+#
+# Теперь правило живёт в ``app/session.py::resolve_session``, а оба
+# потребителя берут его оттуда.
+#
+# Признак копии — чтение поля ``pf`` из payload'а сессионного токена.
+PF_MARKER = 'get("pf")'
+
+
+def test_session_user_rule_is_written_once():
+    """Сверка фрагмента хэша пароля живёт в одном месте, а не в двух."""
+    app_dir = Path(__file__).resolve().parent.parent / "app"
+    offenders = [
+        str(path.relative_to(app_dir.parent)).replace("\\", "/")
+        for path in sorted(app_dir.rglob("*.py"))
+        if PF_MARKER in path.read_text(encoding="utf-8")
+    ]
+    assert offenders == ["app/session.py"]
