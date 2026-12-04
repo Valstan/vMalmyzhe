@@ -35,7 +35,7 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, Form, Header, HTTPException, Request
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from ..auth import issue_reauth_marker, read_reauth_marker, session_cookie_name
+from ..auth import issue_reauth_marker, read_reauth_marker
 from ..clock import from_timestamp
 from ..config import (
     esa_disabled,
@@ -48,6 +48,7 @@ from ..oidc.keys import get_public_jwks
 from ..oidc.service import OidcError
 from ..return_target import absolutize_next, safe_next
 from ._limits import enforce_ip_rate
+from .auth import delete_session_cookie
 
 logger = logging.getLogger(__name__)
 _audit = logging.getLogger("esa.audit")
@@ -320,7 +321,12 @@ async def vk_login(request: Request, next: str = "/"):  # noqa: A002 - query nam
     try:
         url, blob = vk_upstream.build_vk_authorize(next_target)
     except vk_upstream.VkUpstreamError as e:
-        raise HTTPException(status_code=503, detail=str(e))
+        # Не настроен ВК-вход — это не «страница сломалась», а «этого пути
+        # сейчас нет». Человек пришёл по кнопке, и JSON-503 его ни о чём не
+        # предупреждает: отказ уезжает на страницу входа кодом, и там человек
+        # читает «Вход через ВКонтакте сейчас недоступен» (esa/app/login_errors.py).
+        logger.warning("vk-login unavailable: %s", e)
+        return RedirectResponse(f"{LOGIN_PATH}?error=vk_unavailable", status_code=302)
     resp = RedirectResponse(url, status_code=302)
     resp.set_cookie(
         vk_upstream.OAUTH_STATE_COOKIE,
@@ -354,19 +360,28 @@ async def vk_callback(
     from ..oidc import vk_upstream
     from .auth import set_session_cookie
 
-    def _fail(msg: str):
-        logger.warning("vk-callback rejected: %s", msg)
-        return RedirectResponse(f"{LOGIN_PATH}?error={quote(msg)}", status_code=302)
+    def _fail(code: str, detail: str = ""):
+        # Отказ едет в адрес КОДОМ, а не текстом: текст даёт страница входа
+        # (esa/app/login_errors.py). Подробность (что ответил ВК) — в журнал.
+        #
+        # Причина (промт КАРМАНА #1198). Раньше в адрес клался текст отказа, а
+        # страница входа параметр `error` НЕ читала — то есть отказ ТЕРЯЛСЯ по
+        # дороге к человеку: после неудачного входа по ВК он видел просто форму
+        # входа, без единого слова о том, что произошло. Подробность отказа
+        # (которую ВК-контур старательно собирает, промт #1079) была видна
+        # только в журнале.
+        logger.warning("vk-callback rejected: %s (%s)", code, detail)
+        return RedirectResponse(f"{LOGIN_PATH}?error={quote(code)}", status_code=302)
 
     if error:
-        return _fail(error_description or error)
+        return _fail("vk_denied", error_description or error)
 
     blob = request.cookies.get(vk_upstream.OAUTH_STATE_COOKIE)
     saved = vk_upstream.verify_oauth_state(blob) if blob else None
     if not saved or not state or saved.get("st") != state:
-        return _fail("Сессия ВК-входа истекла или state не совпал — попробуйте ещё раз")
+        return _fail("vk_state", "state mismatch")
     if not code or not device_id:
-        return _fail("VK не вернул code/device_id")
+        return _fail("vk_code", "no code/device_id")
 
     try:
         tokens = await vk_upstream.exchange_vk_code(
@@ -377,8 +392,11 @@ async def vk_callback(
             user = await vk_upstream.find_or_create_user(session, vk_user)
             resp = RedirectResponse(safe_next(saved.get("next")), status_code=302)
             set_session_cookie(resp, user)
+    except vk_upstream.VkAccountDisabled as e:
+        # Отключённый аккаунт — решение оператора, а не сбой ВК: текст другой.
+        return _fail("vk_account", str(e))
     except vk_upstream.VkUpstreamError as e:
-        return _fail(str(e))
+        return _fail("vk_upstream", str(e))
 
     # domain обязан совпасть с тем, на который куку ставили (см. vk_login),
     # иначе браузер удалит не ту куку, а исходная доживёт свои 10 минут.
@@ -425,7 +443,10 @@ async def _end_session(
                 cid,
             )
     resp = RedirectResponse(target or f"{LOGIN_PATH}?logged_out=1", status_code=302)
-    resp.delete_cookie(session_cookie_name(), domain=get_session_cookie_domain())
+    # Гашение сессионной куки — общим правилом (``routes/auth.py``): прежде
+    # здесь стояла копия (промт КАРМАНА #1198). Копия копии: правка в одной
+    # не доезжала в другую — а правило одно, и оно про домен куки.
+    delete_session_cookie(resp)
     _audit.info(
         "logout client=%s returned=%s user=%s",
         cid or "-",

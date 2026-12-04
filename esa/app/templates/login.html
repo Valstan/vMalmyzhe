@@ -29,6 +29,9 @@
                 <h1 class="h4 mb-1 text-center">Войти в {{ brand.title }}</h1>
                 <p class="text-secondary text-center mb-4" id="form-subtitle">{{ brand.sub }}</p>
 
+                {% if login_error %}
+                <div class="alert alert-danger small" role="alert">{{ login_error }}</div>
+                {% endif %}
                 <div class="alert alert-danger d-none" id="error-box" role="alert"></div>
                 {% if logged_out %}
                 <div class="alert alert-success small" role="status">Вы вышли из всех сервисов Малмыжа.</div>

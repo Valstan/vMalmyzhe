@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url'
 import { adminOrEditor } from '../access/adminOrEditor'
 import { anyone } from '../access/anyone'
 import { rejectSvgUpload } from '../hooks/rejectSvgUpload'
+import { envValueOr } from '../lib/envValue'
 
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
@@ -50,7 +51,13 @@ export const Media: CollectionConfig = {
     // Поэтому на проде задаём MEDIA_DIR (персистентный каталог вне релиз-директории)
     // в prod-env бокса (EnvironmentFile юнита) — читается в рантайме. Локально env нет →
     // относительный путь как прежде.
-    staticDir: process.env.MEDIA_DIR || path.resolve(dirname, '../../public/media'),
+    // Значение переменной окружения — по общему правилу портала
+    // (`lib/envValue.ts::envValueOr`): пустое или пробельное значение — «не
+    // задано», и берётся путь по умолчанию (промт КАРМАНА #1198).
+    staticDir: envValueOr(
+      process.env.MEDIA_DIR,
+      path.resolve(dirname, '../../public/media'),
+    ),
     focalPoint: true,
     mimeTypes: ['image/*'],
     imageSizes: [

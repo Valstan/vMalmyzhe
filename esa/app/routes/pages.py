@@ -19,7 +19,9 @@ from fastapi import APIRouter, Request
 from fastapi.templating import Jinja2Templates
 
 from ..config import get_default_landing, get_invite_code, get_static_version
+from ..login_errors import vk_login_error_text
 from ..oidc.branding import resolve_brand
+from ..oidc.vk_upstream import vk_login_available
 from ..return_target import safe_next
 from ..services_catalog import get_services
 
@@ -60,6 +62,13 @@ async def login_page(request: Request):
         resolved_next = candidate if candidate == raw_next else None
 
     brand = await resolve_brand(raw_next, request.headers.get("host"))
+    # Отказ входа по ВК приезжает КОДОМ (esa/app/login_errors.py) — текст даёт
+    # страница. Причина (промт КАРМАНА #1198): раньше в адрес клался текст
+    # отказа, а страница его НЕ читала, и отказ терялся по дороге к человеку —
+    # после неудачного входа по ВК он видел просто форму, без объяснений.
+    # Неизвестный код (в том числе подделанный в ссылке) показывается как
+    # «ничего»: чужой текст на странице входа — это фишинг.
+    login_error = vk_login_error_text(request.query_params.get("error"))
     # Уже вошедший видит, кто он, и кнопку «Выйти из всех сервисов»: выход на
     # сайте-клиенте гасит только сайт, а сессия ЕСА живёт кукой всего домена.
     current = getattr(request.state, "user", None)
@@ -74,6 +83,11 @@ async def login_page(request: Request):
         "safe_next": resolved_next,
         "current_login": current_login,
         "logged_out": request.query_params.get("logged_out") == "1",
+        # Отказ входа по ВК — наш собственный текст по коду (см. начало).
+        "login_error": login_error,
+        # Настроен ли ВК-вход: без ESA_VK_APP_ID кнопка «Войти через ВКонтакте»
+        # ведёт в никуда (было — JSON-503 на живую страницу входа).
+        "vk_login_available": vk_login_available(),
         # Прямое требование клиента о свежести входа (OIDC prompt=login /
         # max_age): клиент уже залогинил переспросить вход, и без куки с
         # подписью формат переспроса не отличить.

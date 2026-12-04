@@ -16,7 +16,23 @@ import { Users } from './collections/Users'
 import { HomeContent } from './globals/HomeContent'
 import { SiteHeader } from './globals/SiteHeader'
 import { SiteFooter } from './globals/SiteFooter'
+import { envSecretOr, envValueOr, isEnvValueSet } from './lib/envValue'
+import { configuredServerUrl } from './lib/site'
 
+// Значение переменной окружения — по общему правилу портала
+// (`lib/envValue.ts::isEnvValueSet`): пустое или ПРОБЕЛЬНОЕ значение — «не
+// задано», и берётся значение по умолчанию.
+//
+// Причина (промт КАРМАНА #1198). Прежде правило спрашивалось здесь своими
+// словами (`process.env.X || <запасное>`), то есть это была КОПИЯ правила — и
+// копии разъезжались с каноном. Самое дорогое здесь — секрет: Payload
+// проверяет `secret` только на пустоту, то есть пробельный `PAYLOAD_SECRET`
+// ПРОХОДИЛ в конфиг и подпись его токенов становилась вычислимой из
+// проколотого значения (репозиторий публичный с 2026-08-17). Пустое значение
+// должно ПАДАТЬ, а не подставлять чужой адрес (D-038).
+//
+// ⚠️ СекРЕТ не обрезается: он должен совпадать байт в байт с тем, чем уже
+// подписаны выданные сессии (то же правило — `lib/envValue.ts`).
 const filename = fileURLToPath(import.meta.url)
 const dirname = path.dirname(filename)
 
@@ -47,7 +63,7 @@ export default buildConfig({
   editor: lexicalEditor(),
   db: postgresAdapter({
     pool: {
-      connectionString: process.env.DATABASE_URI || '',
+      connectionString: envValueOr(process.env.DATABASE_URI, ''),
     },
     // MVP/greenfield: push автосинхронизирует схему в dev. Прод-миграции —
     // на этапе деплоя (web/src/migrations/).
@@ -62,10 +78,13 @@ export default buildConfig({
   // задаётся через env. Пока SMTP_HOST не задан, адаптер не подключаем → Payload
   // пишет письма в консоль (dev/CI) — сборка и типы остаются зелёными без секретов.
   // Реальные SMTP-доступы живут ТОЛЬКО в prod-env бокса (вне репо, pool #008).
-  email: process.env.SMTP_HOST
+  email: isEnvValueSet(process.env.SMTP_HOST)
     ? nodemailerAdapter({
-        defaultFromAddress: process.env.SMTP_FROM_ADDRESS || 'no-reply@xn--80adkdyec4j.xn--p1ai',
-        defaultFromName: process.env.SMTP_FROM_NAME || 'вМалмыже.РФ',
+        defaultFromAddress: envValueOr(
+          process.env.SMTP_FROM_ADDRESS,
+          'no-reply@xn--80adkdyec4j.xn--p1ai',
+        ),
+        defaultFromName: envValueOr(process.env.SMTP_FROM_NAME, 'вМалмыже.РФ'),
         transportOptions: {
           host: process.env.SMTP_HOST,
           port: Number(process.env.SMTP_PORT) || 587,
@@ -80,8 +99,8 @@ export default buildConfig({
         } as SmtpTransportOptions,
       })
     : undefined,
-  cors: [process.env.NEXT_PUBLIC_SERVER_URL || ''].filter(Boolean),
-  secret: process.env.PAYLOAD_SECRET || '',
+  cors: [configuredServerUrl()].filter(Boolean),
+  secret: envSecretOr(process.env.PAYLOAD_SECRET),
   sharp,
   i18n: {
     fallbackLanguage: 'ru',

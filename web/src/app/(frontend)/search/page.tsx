@@ -14,6 +14,23 @@ export const metadata: Metadata = {
   robots: { index: false },
 }
 
+/**
+ * Сколько совпадений показываем за раз.
+ *
+ * Поиск — единственное место на сайте, где выдача по определению может быть
+ * больше любого разумного числа (слово «Малмыж» есть в половине новостей), и
+ * пагинации по поиску у нас нет: страница под `searchParams`, то есть динамическая.
+ * Поэтому выдача ограничена — но ограничение ЗАМЕТНОЕ, а не молчаливое (см. ниже).
+ *
+ * ⚠️ Правило «молчаливого обрезания быть не должно» (lib/pagination.ts, промт
+ * КАРМАНА #911) до этого места не доезжало по существу: страница писала
+ * «Найдено: 137» — по ПОЛНОМУ числу совпадений — и показывала первые 50, без
+ * единого слова об обрезании. Тот же класс, что закрыт для рубрик (#928),
+ * баннеров (#963) и скана дублей (#1160): «первые N» выдавалось за «всё, что
+ * нашлось». Теперь страница говорит честно: сколько нашлось и сколько показано.
+ */
+const SEARCH_LIMIT = 50
+
 type Args = { searchParams: Promise<SearchParams> }
 
 export default async function SearchPage({ searchParams }: Args) {
@@ -25,8 +42,12 @@ export default async function SearchPage({ searchParams }: Args) {
   // String.slice резал бы эмодзи пополам, и в базу ушёл бы битый символ.
   const query = sliceByCodePoints((q ?? '').trim(), 100)
   const { docs, totalDocs, failed } = query
-    ? await findPosts({ q: query, limit: 50 })
+    ? await findPosts({ q: query, limit: SEARCH_LIMIT })
     : { docs: [], totalDocs: 0, failed: false }
+
+  // Что показано на самом деле: выдача обрезана потолком, если совпадений
+  // больше. Число «показаны первые N» — честное дополнение к «Найдено: N».
+  const truncated = totalDocs > docs.length
 
   return (
     <section>
@@ -51,10 +72,14 @@ export default async function SearchPage({ searchParams }: Args) {
                 // нашлось» при живой базе (промт КАРМАНА #789).
                 'Поиск сейчас недоступен — попробуйте позже.'
               : totalDocs > 0
-                ? `Найдено: ${totalDocs}`
+                ? `Найдено: ${totalDocs}${truncated ? ` (показаны первые ${docs.length})` : ''}`
                 : 'Ничего не нашлось. Попробуйте иначе.'}
           </p>
-          {!failed ? <PostList posts={docs} heading="h2" /> : null}
+          {/* Пустой список НЕ рендерим: у PostList свой текст пустой ленты
+              («Пока нет новостей.»), и рядом с «Ничего не нашлось» он читался
+              бы как противоречие — два взаимоисключающих текста об одном
+              состоянии. */}
+          {!failed && docs.length > 0 ? <PostList posts={docs} heading="h2" /> : null}
         </>
       ) : null}
     </section>

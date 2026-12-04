@@ -12,6 +12,13 @@
 // Адрес и токен живут в prod-env (D-038: никаких дефолтов-литералов —
 // пустое значение должно падать, а не подставлять адрес). Нет конфигурации —
 // портал живёт без входа (graceful-degrade, как и с клиентским секретом).
+//
+// ⚠️ «Значение переменной окружения задано?» спрашивается по общему правилу
+// портала (`lib/envValue.ts::isEnvValueSet`) — пустое или ПРОБЕЛЬНОЕ значение
+// «не задано». Правило одно на портал (промт КАРМАНА #1198); прежде оно было
+// написано здесь своими словами в четырёх местах.
+
+import { envValueOr } from '../envValue'
 
 export type EsaUser = {
   sub: string
@@ -70,13 +77,19 @@ const TIMEOUT_MS = 5_000
 
 // Адрес внутреннего API ЕСА. Без дефолта: неизвестный адрес — это «входа нет»,
 // а не «вход куда-то попал».
+//
+// ⚠️ Значение переменной окружения спрашивается по общему правилу портала
+// (`lib/envValue.ts::isEnvValueSet`): пустое или ПРОБЕЛЬНОЕ — «не задано».
+// Причина (промт КАРМАНА #1198): правило было написано здесь своими словами
+// (`(process.env.X || '').trim()`) — копия общего правила, и копии разъезжаются
+// с каноном. Так же читает окружение сервис ЕСА (`esa/app/config.py::_env`).
 export const esaInternalUrl = (): string | null => {
-  const raw = (process.env.ESA_INTERNAL_URL || '').trim()
+  const raw = envValueOr(process.env.ESA_INTERNAL_URL, '')
   return raw ? raw.replace(/\/$/, '') : null
 }
 
 // Общий токен сервер-сервер. Пустой = внутренний API недоступен.
-const esaInternalToken = (): string => (process.env.ESA_INTERNAL_TOKEN || '').trim()
+const esaInternalToken = (): string => envValueOr(process.env.ESA_INTERNAL_TOKEN, '')
 
 // Имя cookie сессии ЕСА: по ней портал читает зонную cookie из браузера.
 //
@@ -103,7 +116,7 @@ const DEFAULT_SESSION_COOKIE_NAME = 'setka_session'
 
 export const esaSessionCookieName = (): string => {
   for (const name of SESSION_COOKIE_ENV_NAMES) {
-    const value = (process.env[name] || '').trim()
+    const value = envValueOr(process.env[name], '')
     if (value) return value
   }
   return DEFAULT_SESSION_COOKIE_NAME
@@ -223,6 +236,6 @@ export const esaServices = async (): Promise<EsaResult<EsaService[]>> => {
 
 // Публичный адрес ЕСА для ВК-входа: браузер идёт туда сам, без прокси.
 export const esaPublicUrl = (): string | null => {
-  const raw = (process.env.ESA_PUBLIC_URL || '').trim()
+  const raw = envValueOr(process.env.ESA_PUBLIC_URL, '')
   return raw ? raw.replace(/\/$/, '') : null
 }
