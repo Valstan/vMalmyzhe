@@ -160,8 +160,10 @@ image/svg+xml», а тип картинки приходит из заголов
 **Что дальше:** тема #1149 закрыта — PR **#227** слит (squash `03f21e6`, 04.12 04:31 МСК): код
 (`web/`, `esa/`) и документация (разбор, линза, письмо Мозгу, этот файл). CI на PR — **зелёный**
 (`gates`: gitleaks — «no leaks found», lint, typecheck, **483** тест веба, deadcode, pytest ЕСА);
-после мержа на `main` — CI и штатные авто-деплои репозитория (включая деплой ЕСА) — руками прод не
-трогали. Ветка `refactor/safe-maintenance-1149` снесена локально и на origin, `main`
+после мержа на `main` — **CI success** (run 47244144843), **Deploy to production success**
+(run 47244144917; дымовая проверка на боксе: `/` → 200, `/news` → 200, `/admin` → 200) и **Deploy ESA
+to production success** (run 47244144742) — штатные авто-деплои репозитория, руками прод не трогали.
+Ветка `refactor/safe-maintenance-1149` снесена локально и на origin, `main`
 синхронизирован с `origin/main`, дерево чистое. Точка отсчёта для следующего промта — свежий
 `origin/main`. Следующий промт принимать от свежего `origin/main` по `docs/brain/INTAKE.md`
 (разбор — в `docs/brain/sessions/`, правка `docs/brain/LENS.md` — тем же PR).
