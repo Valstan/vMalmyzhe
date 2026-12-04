@@ -329,6 +329,18 @@ describe('тип картинки: расширение из типа, SVG не 
     expect(imageExtensionFor('image/svg+xml')).toBeUndefined()
   })
 
+  // Причина (промт КАРМАНА #1149). Правило было «ровно image/svg+xml», а тип
+  // приходит из заголовка Content-Type источника — то есть извне. Любое другое
+  // имя того же SVG («image/svg», «image/svg+xml; charset=utf-8») проходило
+  // мимо правила, и файл с расширением .svg/.svgxmlcharsetutf8 попадал на наш
+  // домен. Канон проекта: «SVG не храним» (docs/brain/LENS.md).
+  it('SVG-семейство не храним — ни одно имя типа', () => {
+    expect(imageExtensionFor('image/svg')).toBeUndefined()
+    expect(imageExtensionFor('image/svg+xml; charset=utf-8')).toBeUndefined()
+    expect(imageExtensionFor('image/svg+xml;charset=utf-8')).toBeUndefined()
+    expect(imageExtensionFor('image/SVG+XML')).toBeUndefined()
+  })
+
   it('не картинка — не принимается', () => {
     expect(imageExtensionFor('application/pdf')).toBeUndefined()
     expect(imageExtensionFor('text/html')).toBeUndefined()

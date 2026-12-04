@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'crypto'
 
+import { isSvgImageType } from './mediaTypes'
 import { truncateText } from './text'
 
 // Чистая логика ingest-конвейера, вынесенная из route.ts, чтобы её можно было
@@ -55,7 +56,12 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
 export const imageExtensionFor = (mime: string): string | undefined => {
   const type = mime.trim().toLowerCase()
   if (!type.startsWith('image/')) return undefined
-  if (type === 'image/svg+xml') return undefined
+  // SVG — семейством, а не «ровно image/svg+xml» (промт КАРМАНА #1149): тип
+  // приходит из Content-Type источника, то есть извне, и «image/svg» либо
+  // «image/svg+xml; charset=utf-8» — это тот же SVG под другим именем. Раньше
+  // такое имя проходило мимо правила, и SVG попадал на наш домен.
+  // Правило одно на портал — lib/mediaTypes.ts.
+  if (isSvgImageType(type)) return undefined
   const known = IMAGE_EXTENSIONS[type]
   if (known) return known
   const subtype = type.slice('image/'.length).replace(/[^a-z0-9]/g, '')

@@ -576,6 +576,29 @@ async def test_logout_rejects_foreign_post_logout_uri(client, make_user, make_oa
     assert resp.headers["location"].startswith("/")
 
 
+async def test_logout_rejects_post_logout_uri_with_backslash(client, make_user, make_oauth_client):
+    """Обратный слэш в адресе возврата после выхода — не возвращаем (open-redirect).
+
+    Причина (промт КАРМАНА #1149): браузер считает обратный слэш разделителем
+    хоста, а ``urlsplit`` — нет. Адрес «https://evil.example\\@наш-хост/» наш
+    разбор считал адресом нашего хоста (хост — по последнему «@»), а браузер
+    увёл бы человека на evil.example, то есть мимо зоны сессионной куки.
+    """
+    await make_user()
+    await make_oauth_client(
+        client_id="portal", redirect_uris=["https://xn--80adkdyec4j.xn--p1ai/api/auth/callback"]
+    )
+    resp = await client.get(
+        "/oidc/logout",
+        params={
+            "client_id": "portal",
+            "post_logout_redirect_uri": "https://evil.example\\@xn--80adkdyec4j.xn--p1ai/steal",
+        },
+    )
+    assert resp.status_code == 302
+    assert resp.headers["location"].startswith("/")
+
+
 async def test_logout_with_broken_port_is_not_500(client, make_user, make_oauth_client):
     """Битый порт в адресе возврата — обычный отказ, а не 500.
 
