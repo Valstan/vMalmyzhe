@@ -108,4 +108,23 @@ describe('адреса ленты — одно место', () => {
   it('адреса ленты не перечислены строкой нигде, кроме hooks/feedPaths.ts', () => {
     expect(copiesOfFeedPaths()).toEqual([])
   })
+
+  it('сброс адресов ленты — в одном месте: цикл по списку не переписан', () => {
+    // Причина (промт КАРМАНА #1240). Список адресов ленты жил в одном месте, а
+    // СБРОС их кэша был написан дважды: в `hooks/revalidatePortal.ts` и в
+    // `hooks/revalidatePost.ts` — копия копия (различалась только подпись в
+    // строке журнала). Правка в одной копии не доезжала до другой — ровно тот
+    // дефект («правка в одной копии — не правка, а расхождение»), который
+    // проект закрывал для самого списка адресов (#875, #789).
+    //
+    // Признак копии — обход списка. Он должен быть ровно в одном файле.
+    const offenders: string[] = []
+    for (const file of walk(srcDir)) {
+      const rel = file.slice(srcDir.length)
+      if (rel === 'hooks/feedPaths.ts') continue
+      if (file.endsWith('.test.ts') || file.endsWith('.test.tsx')) continue
+      if (readFileSync(file, 'utf8').includes('of FEED_PATHS')) offenders.push(rel)
+    }
+    expect(offenders).toEqual([])
+  })
 })

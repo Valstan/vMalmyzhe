@@ -1,8 +1,7 @@
 import type { CollectionAfterChangeHook, CollectionAfterDeleteHook } from 'payload'
 
 import type { Post } from '../payload-types'
-import { FEED_PATHS } from './feedPaths'
-import { safeRevalidatePath } from '../lib/safeRevalidate'
+import { revalidateFeedPaths } from './feedPaths'
 
 // On-demand ISR для новостей: лента /news, её страницы пагинации, страницы
 // рубрик, страница самой новости и главная (показывает последние новости).
@@ -22,16 +21,14 @@ import { safeRevalidatePath } from '../lib/safeRevalidate'
 // копия осталась и разъехалась с правилом: ровно тот класс, который и лечится
 // переносом в одно место. Теперь строка журнала собирается из FEED_PATHS —
 // отстать от правила она уже не может.
-const revalidatePostPaths = (payload: { logger: { info: (m: string) => void } }) => {
-  payload.logger.info(`[revalidate] posts → ${FEED_PATHS.join(', ')}`)
-  for (const path of FEED_PATHS) safeRevalidatePath(path, 'page')
-}
-
+//
+// СБРОС кэша — тоже одно место (`feedPaths.ts::revalidateFeedPaths`, промт
+// КАРМАНА #1240): раньше он был написан копией в каждом из двух хуков.
 export const revalidatePost: CollectionAfterChangeHook<Post> = ({
   doc,
   req: { payload, context },
 }) => {
-  if (!context.disableRevalidate) revalidatePostPaths(payload)
+  if (!context.disableRevalidate) revalidateFeedPaths(payload, 'posts')
   return doc
 }
 
@@ -39,6 +36,6 @@ export const revalidatePostDelete: CollectionAfterDeleteHook<Post> = ({
   doc,
   req: { payload, context },
 }) => {
-  if (!context.disableRevalidate) revalidatePostPaths(payload)
+  if (!context.disableRevalidate) revalidateFeedPaths(payload, 'posts')
   return doc
 }

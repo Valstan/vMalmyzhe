@@ -396,7 +396,22 @@ async def vk_callback(
         # (которую ВК-контур старательно собирает, промт #1079) была видна
         # только в журнале.
         logger.warning("vk-callback rejected: %s (%s)", code, detail)
-        return RedirectResponse(f"{LOGIN_PATH}?error={quote(code)}", status_code=302)
+        resp = RedirectResponse(f"{LOGIN_PATH}?error={quote(code)}", status_code=302)
+        # Cookie состояния ВК-входа гасим на ЛЮБОМ отказе — тем же набором
+        # атрибутов, что и при установке (`clear_state_cookie`).
+        #
+        # Причина (промт КАРМАНА #1240). Гашение вызывалось только на успешном
+        # пути. На отказе (ВК отказал в доступе, state не сошёлся, не пришёл
+        # code/device_id, ВК недоступен, аккаунт отключён) подписанный blob —
+        # state + PKCE-verifier + next — оставался в браузере все 10 минут
+        # своего срока: транзакция, которая уже закончилась, продолжала жить.
+        #
+        # Тот же класс, что закрыт в промте КАРМАНА #1218 (второй проход) для
+        # флага `Secure`: правило «гашение cookie состояния ВК-входа — тем же
+        # набором атрибутов, что и установка» было подготовлено, но на путях
+        # отказа гашение просто не запрашивалось.
+        clear_state_cookie(resp)
+        return resp
 
     if error:
         return _fail("vk_denied", error_description or error)
