@@ -165,6 +165,75 @@ def test_vk_state_cookie_set_and_clear_carry_same_attributes():
 
 
 # ---------------------------------------------------------------------------
+# Cookie состояния ВК-входа гасится и на путях ОТКАЗА
+# ---------------------------------------------------------------------------
+#
+# Причина (промт КАРМАНА #1240). Гашение cookie состояния было вызвано только на
+# УСПЕШНОМ пути callback'а. На любом отказе (ВК отказал в доступе, state не
+# сошёлся, не пришёл code/device_id, ВК недоступен, аккаунт отключён) подписанный
+# blob — state + PKCE-verifier + next — оставался в браузере все 10 минут своего
+# срока. То есть ТРАНЗАКЦИЯ, которая уже закончилась, продолжала жить в браузере
+# и могла быть предъявлена ещё раз.
+#
+# Тот же класс, что закрыт в промте КАРМАНА #1218 (второй проход) для флага
+# ``Secure``: правило «гашение cookie состояния ВК-входа — тем же набором
+# атрибутов, что и установка» было подготовлено, но на путях отказа гашение
+# просто не запрашивалось. Проверка — по заголовку ``Set-Cookie``, ровно так,
+# как его видит браузер.
+
+
+async def test_failed_vk_callback_clears_state_cookie(client):
+    """Отказ на пути ВК-входа гасит cookie состояния — транзакция не живёт дальше."""
+    from app.oidc import vk_upstream
+
+    blob = vk_upstream.sign_oauth_state({"st": "state-1", "cv": "verifier", "next": "/"})
+    client.cookies.set(vk_upstream.OAUTH_STATE_COOKIE, blob)
+
+    resp = await client.get("/auth/vk/callback", params={"state": "state-1"})
+
+    assert resp.status_code == 302
+    assert resp.headers["location"] == "/?error=vk_code"
+    attrs = _cookie_by_name(resp, vk_upstream.OAUTH_STATE_COOKIE)
+    assert attrs["value"] == ""
+    assert attrs.get("max-age") == "0", attrs
+    assert "secure" in attrs, attrs
+
+
+async def test_vk_denial_clears_state_cookie(client):
+    """ВК отказал в доступе — cookie состояния тоже погашена."""
+    from app.oidc import vk_upstream
+
+    blob = vk_upstream.sign_oauth_state({"st": "state-1", "cv": "verifier", "next": "/"})
+    client.cookies.set(vk_upstream.OAUTH_STATE_COOKIE, blob)
+
+    resp = await client.get("/auth/vk/callback", params={"error": "access_denied"})
+
+    assert resp.status_code == 302
+    assert resp.headers["location"] == "/?error=vk_denied"
+    attrs = _cookie_by_name(resp, vk_upstream.OAUTH_STATE_COOKIE)
+    assert attrs["value"] == ""
+    assert attrs.get("max-age") == "0", attrs
+
+
+async def test_vk_state_cookie_attrs_on_failure_match_the_installed_ones(client):
+    """Набор атрибутов гашения — тот же, что при установке (RFC 6265bis §5.6)."""
+    from app.oidc import vk_upstream
+
+    blob = vk_upstream.sign_oauth_state({"st": "state-1", "cv": "verifier", "next": "/"})
+    client.cookies.set(vk_upstream.OAUTH_STATE_COOKIE, blob)
+
+    resp = await client.get("/auth/vk/callback", params={"error": "access_denied"})
+
+    del_attrs = _cookie_by_name(resp, vk_upstream.OAUTH_STATE_COOKIE)
+    set_attrs = vk_upstream.oauth_state_cookie_attrs()
+    assert del_attrs.get("path") == set_attrs["path"]
+    assert del_attrs.get("domain", "") == (set_attrs["domain"] or "")
+    # HttpOnly и SameSite — признаки без значения: важно, что они ЕСТЬ.
+    assert "httponly" in del_attrs, del_attrs
+    assert del_attrs.get("samesite") == set_attrs["same_site"], del_attrs
+
+
+# ---------------------------------------------------------------------------
 # Сканер копий: гашение cookie берёт атрибуты из правила
 # ---------------------------------------------------------------------------
 #
