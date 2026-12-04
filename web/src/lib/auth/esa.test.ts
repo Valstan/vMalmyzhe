@@ -45,6 +45,18 @@ describe('normalizeUrl', () => {
     expect(normalizeUrl('https://h.example/cb?x=1')).toBeNull()
     expect(normalizeUrl('https://h.example/cb#f')).toBeNull()
   })
+
+  it('схема не http(s) — это не адрес', () => {
+    // Причина (промт КАРМАНА #1218). Разбор URL принимает ЛЮБУЮ схему, а
+    // `origin` у не-http-схем — строка «null». То есть прежде
+    // `normalizeUrl('javascript:alert(1)')` давал «nullalert(1)» — не адрес,
+    // но строка, которая выглядит как адрес и потому проходила дальше как
+    // «настроенный issuer». А на таком значении сборка падала:
+    // `new URL(issuer).origin` в `esaOriginForCsp` бросал.
+    expect(normalizeUrl('javascript:alert(1)')).toBeNull()
+    expect(normalizeUrl('data:text/html,<script>')).toBeNull()
+    expect(normalizeUrl('mailto:a@example.com')).toBeNull()
+  })
 })
 
 describe('getEsaConfig', () => {

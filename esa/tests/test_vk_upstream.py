@@ -16,6 +16,7 @@ from app.oidc.vk_upstream import (
     absolutize_next,
     exchange_vk_code,
     fetch_vk_user,
+    find_or_create_user,
     safe_next,
     sign_oauth_state,
     verify_oauth_state,
@@ -201,5 +202,70 @@ async def test_vk_profile_refusal_says_that_there_is_no_profile():
     message = str(exc.value)
     assert "профиля" in message
     assert "HTTP 200" not in message
+
+
+# ---------------------------------------------------------------------------
+# Значения профиля ВК — ИЗВНЕ: приводятся к ожидаемому виду, а не роняют вход
+# ---------------------------------------------------------------------------
+
+
+async def test_vk_profile_with_non_string_email_is_not_a_crash():
+    """Не-строковый адрес — «адреса нет», а не падение на публичном входе.
+
+    Причина (промт КАРМАНА #1218). Ответ ВК — ИЗВНЕ, и значения брались как
+    есть: ``email.strip()`` на числе → ``AttributeError``. Никто это не ловил:
+    маршрут ``/auth/vk/callback`` ловит только ``VkUpstreamError`` — то есть
+    человек, который только что правильно нажал «Войти через ВК», получал
+    «сервер сломался» вместо входа.
+    """
+    profile = await fetch_vk_user(
+        "token", client=_FakeClient({"user": {"user_id": 7, "email": 12345}})
+    )
+
+    assert profile["user_id"] == 7
+    assert profile["email"] is None
+
+
+async def test_vk_profile_with_non_string_name_is_not_a_crash():
+    """Не-строковое имя — «имени нет», а не ``TypeError`` на склейке."""
+    profile = await fetch_vk_user(
+        "token",
+        client=_FakeClient({"user": {"user_id": 8, "first_name": 42, "last_name": None}}),
+    )
+
+    assert profile["user_id"] == 8
+    assert profile["first_name"] == ""
+    assert profile["last_name"] == ""
+
+
+async def test_vk_profile_with_non_numeric_user_id_is_a_readable_error():
+    """Идентификатор не число — отказ по существу, а не 500."""
+    with pytest.raises(VkUpstreamError) as exc:
+        await fetch_vk_user("token", client=_FakeClient({"user": {"user_id": "не-число"}}))
+
+    message = str(exc.value)
+    assert "user_id" in message
+    assert "не число" in message
+
+
+async def test_vk_profile_with_numeric_string_user_id_is_accepted():
+    """Числовая строка — тот же идентификатор (ВК мог прислать его строкой)."""
+    profile = await fetch_vk_user("token", client=_FakeClient({"user": {"user_id": "42"}}))
+
+    assert profile["user_id"] == 42
+
+
+async def test_vk_login_with_garbage_profile_values_creates_an_account(session):
+    """Мусорные значения профиля не роняют вход — аккаунт заводится как есть.
+
+    Тот же класс, что в промте КАРМАНА #1218: приведение внешних значений —
+    одно место (``_vk_profile``), и мусорное поле означает «поля нет», а не
+    падение.
+    """
+    user = await find_or_create_user(session, {"user_id": 4243, "email": 12345})
+
+    assert user.vk_user_id == 4243
+    assert user.email is None
+    assert user.email_verified is False
 
 

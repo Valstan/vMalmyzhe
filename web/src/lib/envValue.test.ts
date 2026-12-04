@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url'
 
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
-import { envSecretOr, envValueOr, isEnvValueSet } from './envValue'
+import { envBoolOr, envSecretOr, envValueOr, isEnvValueSet } from './envValue'
 import { ESA_ISSUER_DEFAULT, getEsaConfig } from './auth/esa'
 import { siteBaseUrl } from './site'
 
@@ -11,13 +11,19 @@ import { siteBaseUrl } from './site'
 // (промт КАРМАНА #1115).
 //
 // Причина. Правило было написано в проекте в нескольких местах и по-разному:
-// в `lib/secretsVault.ts` — «непустая, не пробельная строка» (канон), а в
-// `lib/auth/esa.ts::getEsaConfig` и в трёх маршрутах входа — «значение есть»
-// (`!value`). На ПРОБЕЛЬНОМ значении (переменная объявлена, а значения нет —
-// обычное дело в prod-env) копии расходились с каноном: секрет клиента ЕСА
-// считался заданным (вход выглядел настроенным, а обмен кода отказывал), а
-// секрет подписи сессии портала брался как есть — сессия жителя подписывалась
-// пробелами.
+//
+//   * `lib/secretsVault.ts` — «непустая, не пробельная строка» (канон), а в
+//     `lib/auth/esa.ts::getEsaConfig` и в трёх маршрутах входа — «значение есть»
+//     (`!value`). На ПРОБЕЛЬНОМ значении (переменная объявлена, а значения нет
+//     — обычное дело в prod-env) копии правила разошлись с каноном: секрет
+//     клиента ЕСА считался заданным (вход выглядел настроенным, а обмен кода
+//     отказывал), а секрет подписи сессии портала брался как есть — сессия
+//     жителя подписывалась пробелами.
+//
+// ⚠️ Реализация правила живёт в `lib/envValue.mjs` (plain ESM) — там же, где
+// её может взять мир СБОРКИ (`next.config.js`, `lib/securityHeaders.mjs`),
+// а этот файл — типизированный фасад (тот же приём, что у origin ЕСА:
+// `lib/securityHeaders.mjs` + переэкспорт в `lib/auth/esa.ts`).
 
 describe('isEnvValueSet — значение задано?', () => {
   it('обычное значение — задано', () => {
@@ -44,9 +50,50 @@ describe('isEnvValueSet — значение задано?', () => {
   })
 })
 
+// Правило «булево из окружения» — ОДНО место на портал (промт КАРМАНА #1218).
+//
+// Причина. Правило было написано на портале своими словами
+// (`process.env.SMTP_SECURE === 'true'`) — и разошлось с каноном: значение
+// «1» — самая естественная запись в prod-env — означало «НЕТ», а «TRUE» (другой
+// регистр) — тоже «нет». Флаг Secure у SMTP-транспорта молча выключался, и на
+// порту 465 (неявный TLS) почта уходила по STARTTLS — то есть не уходила
+// вовсе. Сервис ЕСА этот класс уже закрыл (`esa/app/config.py::_bool_env`:
+// «1/true/yes/on» — да); портал — копия, которая с каноном разошлась.
+describe('envBoolOr — булево из окружения', () => {
+  it('«да» — 1/true/yes/on (в любом регистре)', () => {
+    expect(envBoolOr('1', false)).toBe(true)
+    expect(envBoolOr('true', false)).toBe(true)
+    expect(envBoolOr('TRUE', false)).toBe(true)
+    expect(envBoolOr('yes', false)).toBe(true)
+    expect(envBoolOr('on', false)).toBe(true)
+  })
+
+  it('«нет» — 0/false/no/off', () => {
+    expect(envBoolOr('0', true)).toBe(false)
+    expect(envBoolOr('false', true)).toBe(false)
+    expect(envBoolOr('no', true)).toBe(false)
+    expect(envBoolOr('off', true)).toBe(false)
+  })
+
+  it('неизвестное значение — значение по умолчанию (не «нет»)', () => {
+    expect(envBoolOr('возможно', true)).toBe(true)
+    expect(envBoolOr('возможно', false)).toBe(false)
+  })
+
+  it('пустое или пробельное значение — значение по умолчанию', () => {
+    expect(envBoolOr('', true)).toBe(true)
+    expect(envBoolOr('   ', true)).toBe(true)
+    expect(envBoolOr(undefined, false)).toBe(false)
+  })
+
+  it('значение с пробелами вокруг — обрезается перед разбором', () => {
+    expect(envBoolOr(' 1 ', false)).toBe(true)
+  })
+})
+
 // Сканер копий: правило написано один раз. Признак копии — сама проверка
 // «значение не пробельное» (`trim() !== ''`): то есть правило не должно
-// появляться в коде вторым местом. Свое место — `lib/envValue.ts`.
+// появляться в коде вторым местом. Свое место — `lib/envValue.mjs`.
 const srcDir = fileURLToPath(new URL('..', import.meta.url))
 
 const collectSources = (dir: string): string[] => {
@@ -57,7 +104,17 @@ const collectSources = (dir: string): string[] => {
       out.push(...collectSources(full))
       continue
     }
-    if (!entry.name.endsWith('.ts') && !entry.name.endsWith('.tsx')) continue
+    // ⚠️ И plain-ESM исходники (`.mjs`): правило должно быть одно и для мира
+    // TypeScript, и для мира сборки (`next.config.js`, `lib/securityHeaders.mjs`).
+    // Прежде сканер читал только `.ts`/`.tsx` — то есть копия в plain-JS
+    // оставалась невидимой (промт КАРМАНА #1218).
+    if (
+      !entry.name.endsWith('.ts') &&
+      !entry.name.endsWith('.tsx') &&
+      !entry.name.endsWith('.mjs')
+    ) {
+      continue
+    }
     if (entry.name.endsWith('.test.ts') || entry.name.endsWith('.test.tsx')) continue
     out.push(full)
   }
@@ -72,7 +129,7 @@ describe('правило «значение задано» — одно мест
     const offenders = collectSources(srcDir).filter((file) =>
       readFileSync(file, 'utf8').includes("trim() !== ''"),
     )
-    expect(offenders.map(relative)).toEqual(['lib/envValue.ts'])
+    expect(offenders.map(relative)).toEqual(['lib/envRule.mjs'])
   })
 
   // Признак копии — «значение переменной окружения ИЛИ запасное»:
@@ -102,6 +159,31 @@ describe('правило «значение задано» — одно мест
   it('в проекте нет копий правила «значение или запасное»', () => {
     const offenders = collectSources(srcDir).filter((file) =>
       ENV_FALLBACK.test(codeOf(readFileSync(file, 'utf8'))),
+    )
+    expect(offenders.map(relative)).toEqual([])
+  })
+
+  // ⚠️ Мир СБОРКИ — отдельный файл вне `src`. Сканер должен видеть и его:
+  // прежде `next.config.js` решал «задан ли адрес» своей копией правила, и
+  // пробельное значение (то есть «не задан» по канону) считалось заданным —
+  // а `new URL('   ')` бросает, то есть одна опечатка в prod-env роняла
+  // СБОРКУ сайта (промт КАРМАНА #1218).
+  it('в next.config.js нет копий правила «значение или запасное»', () => {
+    const config = readFileSync(fileURLToPath(new URL('../../next.config.js', import.meta.url)), 'utf8')
+    expect(ENV_FALLBACK.test(codeOf(config))).toBe(false)
+  })
+
+  // Признак копии правила «булево из окружения» — сравнение со строкой
+  // «true»: канон («1/true/yes/on» — да) такой проверкой не выражается, то
+  // есть такая копия разошлась бы с ним по умолчанию (промт КАРМАНА #1218).
+  //
+  // ⚠️ `STANDALONE_BUILD === '1'` в `next.config.js` — НЕ копия этого правила:
+  // это флаг СБОРКИ, который ставит деплой-воркфлоу (deploy-prod.yml) и который
+  // включает standalone-сборку (она мутирует node_modules) — трогать его без
+  // слов владельца нельзя.
+  it('в проекте нет копий правила «булево из окружения»', () => {
+    const offenders = collectSources(srcDir).filter((file) =>
+      codeOf(readFileSync(file, 'utf8')).includes("=== 'true'"),
     )
     expect(offenders.map(relative)).toEqual([])
   })

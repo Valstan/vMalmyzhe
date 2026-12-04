@@ -19,6 +19,7 @@
 // '   ')` бросал — то есть отказ входа (неверный пароль, лимит) уходил в 500
 // вместо редиректа на страницу входа. Так же читает окружение сервис ЕСА
 // (`esa/app/config.py::_env`) — то есть обе стороны границы решают одинаково.
+import { normalizeUrl } from './address.mjs'
 import { envValueOr } from './envValue'
 
 /**
@@ -26,9 +27,34 @@ import { envValueOr } from './envValue'
  *
  * Без фолбэка: «адреса нет» должно означать «не работаем», а не «подставим
  * чужой дом». Пробельное значение — «не задано» (общее правило портала).
+ *
+ * ⚠️ Значение, которое не разбирается как http(s)-адрес, — тоже «не задан».
+ * Причина (промт КАРМАНА #1218): прежде значение бралось как есть, и опечатка
+ * в prod-env («вмалмыже.рф» без схемы, «https://…/path?q=1») доезжала до
+ * `new URL(SITE_URL)` в `app/(frontend)/layout.tsx` — который БРОСАЕТ, то есть
+ * 500 на КАЖДОЙ странице сайта (metadataBase). Теперь такое значение — «не
+ * задан»: сайт живёт на запасных адресах (свой punycode-домен / origin
+ * запроса), а в журнале есть строка о том, что адрес в окружении битый.
+ *
+ * Проверка — тем же правилом, что и issuer ЕСА (`lib/address.mjs::normalizeUrl`,
+ * plain ESM): «какой адрес у сайта» — одно место на портал.
  */
-const configuredServerUrlValue = (): string =>
-  envValueOr(process.env.NEXT_PUBLIC_SERVER_URL, '')
+const configuredServerUrlValue = (): string => {
+  const raw = envValueOr(process.env.NEXT_PUBLIC_SERVER_URL, '')
+  if (!raw) return ''
+  // Проверка «это вообще адрес?» — тем же правилом, что и issuer ЕСА
+  // (`lib/address.mjs::normalizeUrl`, plain ESM: правило одно на портал).
+  // Значение при этом возвращается КАК ЕСТЬ: канонизация (punycode, снятие
+  // хвостового слэша) — дело вызывающего, и менять вид канонических адресов
+  // сайта (sitemap, RSS, metadataBase) здесь нельзя.
+  if (!normalizeUrl(raw)) {
+    console.error(
+      '[site] NEXT_PUBLIC_SERVER_URL не разбирается как http(s)-адрес — считаем его «не задан»',
+    )
+    return ''
+  }
+  return raw
+}
 export const SITE_URL = (
   configuredServerUrlValue() || 'https://xn--80adkdyec4j.xn--p1ai'
 ).replace(/\/$/, '')

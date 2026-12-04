@@ -1,7 +1,21 @@
-// Правило «значение переменной окружения задано?» — ОДНО место на портал.
+// Правила чтения переменных окружения — ОДНО место на портал.
 //
-// Причина (промт КАРМАНА #1096 и #1115). Правило было написано в проекте
-// несколько раз и по-разному:
+// Реализация — в `lib/envRule.mjs` (plain ESM, без единой зависимости),
+// потому что то же правило нужно миру СБОРКИ: `next.config.js` и
+// `lib/securityHeaders.mjs` — plain JS, и Next 16 не грузит `next.config.ts`
+// с импортами. Это ровно тот приём, что в проекте уже применён к origin ЕСА
+// (правило живёт в `lib/securityHeaders.mjs`, а TS-обёртка `lib/auth/esa.ts`
+// его переэкспортирует) — здесь наоборот: реализация в plain-ESM-модуле,
+// фасад здесь.
+//
+// ⚠️ Имя реализации НЕ `envValue.mjs`: файл с тем же базовым именем, что и
+// этот фасад, разрешается по-разному — TypeScript берёт `.ts`, а сборщик может
+// взять `.mjs`, — и тогда фасад молча выпадает из графа (это поймал knip).
+// Поэтому: `envRule.mjs` — реализация, `envValue.ts` — типизированный фасад
+// (единственное имя, под которым правило знают потребители портала).
+//
+// Причина (промт КАРМАНА #1198). Правило «значение переменной окружения
+// задано?» было написано в проекте несколько раз и по-разному:
 //
 //   * `lib/secretsVault.ts` — «непустая, не пробельная строка» (канон: так же
 //     читает окружение сервиса ЕСА, `esa/app/config.py::_env`);
@@ -9,12 +23,11 @@
 //   * `app/api/auth/_shared.ts`, `app/api/auth/password/route.ts`,
 //     `app/api/auth/vk-return/route.ts` — тоже «значение есть» (`!secret`).
 //
-// Разница видна на ПРОБЕЛЬНОМ значении: переменная объявлена, а значения в
-// ней нет (обычное дело в prod-env). По канону это «не задано» — и так
-// считает сервис ЕСА. По копиям правила — «задано»: портал брал пробельную
-// строку как секрет (сессия подписывалась пробелами), а секрет клиента ЕСА
-// считался заданным, то есть вход выглядел настроенным, хотя обмен кода в
-// ЕСА отказывал.
+// Разница видна на ПРОБЕЛЬНОМ значении (переменная объявлена, а значения нет
+// — обычное дело в prod-env). По канону это «не задано» — и так же считает
+// сервис ЕСА. По копиям правила — «задано»: портал брал пробельную строку как
+// секрет (сессия подписывалась пробелами), а секрет клиента ЕСА считался
+// заданным, то есть вход выглядел настроенным, хотя обмен кода в ЕСА отказывал.
 //
 // Канон проекта: пустое или пробельное значение — «не задано».
 //
@@ -25,11 +38,16 @@
 // идентификатор, DSN) обрезает по краям — пробелы в prod-env обычное дело, а
 // « https://… » не разбирается как адрес.
 //
-// Копии правила, которые были разойдены (промт КАРМАНА #1198): правило
-// спрашивалось своими словами (`process.env.X || <запасное>`) в
-// `lib/site.ts`, `lib/auth/esa.ts`, `lib/auth/esaInternal.ts` и
-// `payload.config.ts` — и копии разъезжались с каноном. Сканер — в
-// `lib/envValue.test.ts`.
+// ⚠️ Сканер копий — в `lib/envValue.test.ts`: он ищет и в TS, и в plain-ESM
+// исходниках, то есть копия правила в `securityHeaders.mjs` или `next.config.js`
+// больше не спрячется от него.
+
+import {
+  envBoolOr as envBoolOrRule,
+  envSecretOr as envSecretOrRule,
+  envValueOr as envValueOrRule,
+  isEnvValueSet as isEnvValueSetRule,
+} from './envRule.mjs'
 
 /**
  * Задано ли значение переменной окружения.
@@ -40,7 +58,7 @@
  * @returns true — значение есть и оно не пробельное
  */
 export const isEnvValueSet = (value: string | undefined): value is string =>
-  typeof value === 'string' && value.trim() !== ''
+  isEnvValueSetRule(value)
 
 /**
  * Значение переменной окружения — или запасное, если значения нет.
@@ -56,7 +74,7 @@ export const isEnvValueSet = (value: string | undefined): value is string =>
  * @param fallback что взять, если значения нет
  */
 export const envValueOr = (raw: string | undefined, fallback: string): string =>
-  isEnvValueSet(raw) ? raw.trim() : fallback
+  envValueOrRule(raw, fallback)
 
 /**
  * Значение переменной окружения с СЕКРЕТОМ — без обрезки.
@@ -70,5 +88,16 @@ export const envValueOr = (raw: string | undefined, fallback: string): string =>
  *
  * @param raw значение из окружения (`process.env[...]`)
  */
-export const envSecretOr = (raw: string | undefined): string =>
-  isEnvValueSet(raw) ? raw : ''
+export const envSecretOr = (raw: string | undefined): string => envSecretOrRule(raw)
+
+/**
+ * Булево из окружения — по общему словарю истины («1/true/yes/on» — да,
+ * «0/false/no/off» — нет, всё прочее — значение по умолчанию).
+ *
+ * Тот же словарь, что у сервиса ЕСА (`esa/app/config.py::_bool_env`).
+ *
+ * @param raw значение из окружения (`process.env[...]`)
+ * @param fallback значение по умолчанию
+ */
+export const envBoolOr = (raw: string | undefined, fallback: boolean): boolean =>
+  envBoolOrRule(raw, fallback)

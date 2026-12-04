@@ -16,7 +16,7 @@ import { Users } from './collections/Users'
 import { HomeContent } from './globals/HomeContent'
 import { SiteHeader } from './globals/SiteHeader'
 import { SiteFooter } from './globals/SiteFooter'
-import { envSecretOr, envValueOr, isEnvValueSet } from './lib/envValue'
+import { envBoolOr, envSecretOr, envValueOr, isEnvValueSet } from './lib/envValue'
 import { configuredServerUrl } from './lib/site'
 
 // Значение переменной окружения — по общему правилу портала
@@ -89,9 +89,16 @@ export default buildConfig({
           host: process.env.SMTP_HOST,
           port: Number(process.env.SMTP_PORT) || 587,
           // 465 = implicit TLS (secure); 587/2525 = STARTTLS (secure:false).
-          secure: process.env.SMTP_SECURE
-            ? process.env.SMTP_SECURE === 'true'
-            : Number(process.env.SMTP_PORT) === 465,
+          //
+          // ⚠️ Флаг читается по ОБЩЕМУ правилу «булево из окружения»
+          // (`lib/envValue.ts::envBoolOr` — тот же словарь, что у сервиса ЕСА:
+          // «1/true/yes/on» — да). Причина (промт КАРМАНА #1218): прежде здесь
+          // стояла копия правила (`=== 'true'`), и она разошлась с каноном:
+          // значение «1» — самая естественная запись в prod-env — означало
+          // «НЕТ», а «TRUE» (другой регистр) — тоже «нет». То есть на порту 465
+          // (неявный TLS) флаг Secure молча выключался, nodemailer поднимал
+          // STARTTLS вместо TLS — и почта не уходила вовсе, без единой ошибки.
+          secure: envBoolOr(process.env.SMTP_SECURE, Number(process.env.SMTP_PORT) === 465),
           auth: {
             user: process.env.SMTP_USER,
             pass: process.env.SMTP_PASS,

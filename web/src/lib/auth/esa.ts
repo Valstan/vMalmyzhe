@@ -8,13 +8,18 @@
 // Этот файл — только конфиг и redirect_uri: строка, которую код отдаёт байт в
 // байт, сверяется Сарафаном тремя посимвольными сравнениями без нормализации
 // (письмо brain 25.08). Сам поток (start/callback/сессия) — следующим PR.
-import { ESA_ISSUER_DEFAULT as ESA_ISSUER_DEFAULT_SRC, normalizeUrl as normalizeUrlSrc } from '../securityHeaders.mjs'
+import { ESA_ISSUER_DEFAULT as ESA_ISSUER_DEFAULT_SRC } from '../securityHeaders.mjs'
+import { normalizeUrl as normalizeUrlSrc } from '../address.mjs'
 import { envValueOr, isEnvValueSet } from '../envValue'
 import { configuredServerUrl } from '../site'
 
-// Issuer ЕСА и нормализация живут в `lib/securityHeaders.mjs` (plain ESM):
-// тот же модуль импортирует `next.config.js` для CSP `form-action` (G311).
-// Реэкспорт — чтобы существующие импорты из `./esa` не разъехались.
+// Issuer ЕСА живёт в `lib/securityHeaders.mjs` (plain ESM): тот же модуль
+// импортирует `next.config.js` для CSP `form-action` (G311). Реэкспорт — чтобы
+// существующие импорты из `./esa` не разъехались.
+//
+// Правило «адрес → канонический вид» — в `lib/address.mjs` (plain ESM): тем же
+// правилом проверяется и issuer ЕСА, и адрес САЙТА (`lib/site.ts`), а «одно
+// место» должно быть одно (промт КАРМАНА #1218).
 export const ESA_ISSUER_DEFAULT: string = ESA_ISSUER_DEFAULT_SRC
 export const normalizeUrl: (raw: string) => string | null = normalizeUrlSrc
 
