@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import hashlib
 import hmac
-import json
 import logging
 import secrets
 import time
@@ -36,6 +35,7 @@ from .config import (
     get_session_cookie_secure,
     get_web_secret,
 )
+from .signed import open_signed, seal_signed
 
 logger = logging.getLogger(__name__)
 
@@ -286,9 +286,10 @@ def issue_session_token(
         "iat": int(now),
         "exp": int(now + ttl_seconds),
     }
-    payload_b64 = b64e(json.dumps(payload, separators=(",", ":")).encode())
-    sig = hmac.new(_secret(), payload_b64.encode(), hashlib.sha256).digest()
-    return f"{payload_b64}.{b64e(sig)}"
+    # Подпись блоба — правило ОДНО на сервис (app/signed.py): тот же формат
+    # «b64url(json).b64url(hmac)», что и у state-blob ВК-входа, значит и
+    # реализация одна (промт КАРМАНА #1260).
+    return seal_signed(payload, _secret())
 
 
 def verify_session_token(token: str, _now: Optional[float] = None) -> Optional[Dict[str, Any]]:
@@ -297,19 +298,20 @@ def verify_session_token(token: str, _now: Optional[float] = None) -> Optional[D
     Срок сравнивается «включительно»: ``exp`` — это момент, в который токен
     УЖЕ мёртв. Прежнее ``exp < now`` оставляло токен живым ещё на секунду
     после срока (и расходилось с порталом, где та же проверка — ``exp <= now``).
+
+    Разбор подписи — по общему правилу (app/signed.py::open_signed): мусорный
+    блок — это «не наш», а не исключение.
     """
+    payload = open_signed(token, _secret())
+    if payload is None:
+        return None
+    now = time.time() if _now is None else _now
     try:
-        payload_b64, sig_b64 = token.split(".")
-        expected = hmac.new(_secret(), payload_b64.encode(), hashlib.sha256).digest()
-        if not hmac.compare_digest(expected, b64d(sig_b64)):
-            return None
-        payload = json.loads(b64d(payload_b64))
-        now = time.time() if _now is None else _now
         if int(payload.get("exp", 0)) <= now:
             return None
-        return payload
-    except (ValueError, TypeError, json.JSONDecodeError, AttributeError):
+    except (TypeError, ValueError):
         return None
+    return payload
 
 
 # ---------------------------------------------------------------------------

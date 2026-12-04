@@ -354,6 +354,43 @@ export const postMediaIds = (post: {
   return ids
 }
 
+// ── Правила про ТЕКСТ поста (дерево lexical) — ОДНО место ──────────────────
+//
+// Причина (промт КАРМАНА #1260). Обход дерева lexical был написан ДВАЖДЫ:
+// здесь (`contentMediaIds` — «какие медиа в тексте») и в
+// `app/(frontend)/_views/PostView.tsx` (`hasInlineMedia` — «есть ли в тексте
+// картинки»). Копия копии: правка в одной не доезжала до другой, и обе знали
+// про lexical разное (одна ловила `relationTo === 'media'` и разбирала
+// значение узла, вторая — любой узел `upload`).
+//
+// Теперь обход — ОДИН, и оба вопроса задаются через него. Поведение прежнее:
+// «есть ли картинки в тексте» по-прежнему значит «есть ли узел upload», а
+// «какие медиа в тексте» — по-прежнему «узлы upload на media».
+
+type LexicalNode = {
+  type?: unknown
+  value?: unknown
+  relationTo?: unknown
+  fields?: { value?: unknown; relationTo?: unknown }
+  children?: unknown
+}
+
+/**
+ * Обойти дерево lexical — ОДИН обход на проект.
+ *
+ * `visit` получает каждый узел (включая корень); обход идёт в глубину по
+ * `children`.
+ */
+const walkLexical = (content: unknown, visit: (node: LexicalNode) => void): void => {
+  const walk = (node: unknown): void => {
+    if (!node || typeof node !== 'object') return
+    const n = node as LexicalNode
+    visit(n)
+    if (Array.isArray(n.children)) n.children.forEach(walk)
+  }
+  walk((content as { root?: unknown } | null | undefined)?.root)
+}
+
 // Медиа, на которые ссылается ТЕКСТ поста (upload-узлы lexical).
 //
 // Зачем: правило «список картинок поста — целое» (#492) живёт в полях
@@ -365,27 +402,32 @@ export const contentMediaIds = (content: unknown): number[] => {
   const push = (id: number | undefined): void => {
     if (id !== undefined && !ids.includes(id)) ids.push(id)
   }
-  const walk = (node: unknown): void => {
-    if (!node || typeof node !== 'object') return
-    const n = node as {
-      type?: unknown
-      value?: unknown
-      relationTo?: unknown
-      fields?: { value?: unknown; relationTo?: unknown }
-      children?: unknown
-    }
+  walkLexical(content, (n) => {
     // Узел загрузки: значение — id медиа (Payload 3 держит его в `value`,
     // старая версия lexical — в `fields.value`).
-    if (n.type === 'upload') {
-      const value = n.value ?? n.fields?.value
-      const relationTo = n.relationTo ?? n.fields?.relationTo
-      if (relationTo === 'media') push(toMediaId(value))
-    }
-    if (Array.isArray(n.children)) n.children.forEach(walk)
-  }
-  const root = (content as { root?: unknown } | null | undefined)?.root
-  walk(root)
+    if (n.type !== 'upload') return
+    const value = n.value ?? n.fields?.value
+    const relationTo = n.relationTo ?? n.fields?.relationTo
+    if (relationTo === 'media') push(toMediaId(value))
+  })
   return ids
+}
+
+// Есть ли в тексте поста картинки (любой узел upload).
+//
+// Зачем: новые посты (с 05.08) ingest кладёт фото внутрь текста, старые —
+// только в gallery скопом в конце. По наличию узлов upload страница решает,
+// показывать ли «хвостовую» галерею (gallery-скоп) — то есть это правило
+// «в одном месте», а не по месту.
+//
+// ⚠️ Отличие от `contentMediaIds` СОХРАНЕНО: здесь «картинка» — это любой
+// узел `upload`, а там — узел `upload` на media с разбираемым значением.
+export const hasInlineMedia = (content: unknown): boolean => {
+  let found = false
+  walkLexical(content, (n) => {
+    if (n.type === 'upload') found = true
+  })
+  return found
 }
 
 // Медиа, которые после обновления остались не у этого поста: прежние минус

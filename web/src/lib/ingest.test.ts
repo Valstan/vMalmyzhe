@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
 import { describe, expect, it } from 'vitest'
 
 import {
@@ -7,6 +10,7 @@ import {
   contentMediaIds,
   fetchImage,
   findDuplicateByTitle,
+  hasInlineMedia,
   imageExtensionFor,
   isHttpUrl,
   normalizeTitle,
@@ -18,6 +22,20 @@ import {
   selectStaleMediaIds,
   titleFromText,
 } from './ingest'
+
+// Дерево исходников портала — для сканера копий (обход lexical-дерева).
+const srcDir = fileURLToPath(new URL('..', import.meta.url))
+
+const walk = (dir: string): string[] => {
+  const found: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (entry.name.startsWith('.')) continue
+    const full = `${dir}${entry.name}`
+    if (entry.isDirectory()) found.push(...walk(`${full}/`))
+    else if (entry.name.endsWith('.ts') || entry.name.endsWith('.tsx')) found.push(full)
+  }
+  return found
+}
 
 // Тесты написаны по следам двух багов, доехавших до прода 2026-08-03 через
 // полностью зелёные lint и typecheck (ревизия гейтов #104). Каждый блок ниже —
@@ -600,5 +618,59 @@ describe('postMediaIds — один файл считается один раз'
   it('прежние минус новые не содержат дубликатов', () => {
     const oldIds = postMediaIds({ cover: { id: 11 }, gallery: [{ id: 11 }, { id: 12 }] })
     expect(selectStaleMediaIds(oldIds, [12])).toEqual([11])
+  })
+})
+
+// Правила про ТЕКСТ поста — ОДНО место на портал (промт КАРМАНА #1260).
+//
+// Причина. Обход дерева lexical был написан ДВАЖДЫ: здесь (`contentMediaIds` —
+// «какие медиа в тексте») и копией в `app/(frontend)/_views/PostView.tsx`
+// (`hasInlineMedia` — «есть ли в тексте картинки»). Копия копии: правка в
+// одной не доезжала до другой, и обе знали про lexical разное (одна ловила
+// `relationTo === 'media'` и разбирала значение узла, вторая — любой узел
+// `upload`).
+//
+// Теперь обход — один (`lib/ingest.ts::walkLexical`), и оба вопроса задаются
+// через него. Поведение прежнее: «есть ли картинки» значит «есть ли узел
+// upload», «какие медиа» — «узлы upload на media».
+describe('hasInlineMedia — картинки в тексте поста', () => {
+  const withUpload = {
+    root: {
+      type: 'root',
+      children: [
+        { type: 'paragraph', children: [{ type: 'text', text: 'абзац' }] },
+        { type: 'upload', relationTo: 'media', value: 11 },
+      ],
+    },
+  }
+
+  it('текст с картинкой — картинка есть', () => {
+    expect(hasInlineMedia(withUpload)).toBe(true)
+  })
+
+  it('текст без картинок — картинок нет', () => {
+    expect(
+      hasInlineMedia({
+        root: { type: 'root', children: [{ type: 'paragraph', children: [{ type: 'text', text: 'x' }] }] },
+      }),
+    ).toBe(false)
+    expect(hasInlineMedia(undefined)).toBe(false)
+    expect(hasInlineMedia({})).toBe(false)
+  })
+
+  it('правило — одно место: свой обход lexical в другом файле не заводим', () => {
+    // Признак копии — свой обход дерева (рекурсия по children с проверкой
+    // узла upload). Второй сканер на всё дерево `web/src` — чтобы копия,
+    // переименованная иначе, тоже не проскочила.
+    const offenders: string[] = []
+    for (const file of walk(srcDir)) {
+      const rel = file.slice(srcDir.length)
+      if (rel === 'lib/ingest.ts') continue
+      if (file.endsWith('.test.ts') || file.endsWith('.test.tsx')) continue
+      const text = readFileSync(file, 'utf8')
+      if (/\.some\(walk\)/.test(text)) offenders.push(rel)
+      if (/function hasInlineMedia\b/.test(text)) offenders.push(rel)
+    }
+    expect(offenders).toEqual([])
   })
 })

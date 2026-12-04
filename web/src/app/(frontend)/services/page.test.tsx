@@ -64,3 +64,52 @@ describe('каталог услуг: адрес карточки', () => {
     expect(html).not.toContain('href=')
   })
 })
+
+// Правда о своём состоянии (промт КАРМАНА #1260).
+//
+// Причина. Каталог услуг отдавал ОДИН текст на два разных состояния:
+// «Каталог сервисов сейчас недоступен» показывался и когда внутренний API ЕСА
+// недоступен, и когда он ответил, но список пуст. То есть страница говорила
+// неправду о собственном содержимом — и в журнале не было ни строки (строка
+// печаталась только при отказе по существу).
+//
+// Ровно тот класс, что проект закрывал для других страниц: «не знаем» и «нет» —
+// разные вещи (лента — промт #789, баннеры — #963, поиск — #1198, машинные
+// каналы — #895). Здесь правило не доехало до одного места — и страница
+// солгала.
+describe('каталог услуг: правда о своём состоянии', () => {
+  beforeEach(() => {
+    esaServices.mockReset()
+  })
+
+  it('внутренний API недоступен — страница говорит «недоступен»', async () => {
+    esaServices.mockResolvedValue({ ok: false, status: 500, code: 'unavailable' })
+    const html = await render()
+    expect(html).toContain('недоступен')
+    expect(html).not.toContain('пуст')
+  })
+
+  it('каталог доступен, но пуст — страница НЕ говорит «недоступен»', async () => {
+    // Каталог ответил и вернул пустой список: он ДОСТУПЕН, просто пуст.
+    // Прежде здесь читалось «Каталог сервисов сейчас недоступен» — то есть
+    // страница врала о своём содержимом.
+    esaServices.mockResolvedValue({ ok: true, value: [] })
+    const html = await render()
+    expect(html).toContain('пуст')
+    expect(html).not.toContain('недоступен')
+  })
+
+  it('пустой каталог — не молча: в журнал идёт строка', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      esaServices.mockResolvedValue({ ok: true, value: [] })
+      await render()
+      expect(warn).toHaveBeenCalled()
+      expect(error).not.toHaveBeenCalled()
+    } finally {
+      warn.mockRestore()
+      error.mockRestore()
+    }
+  })
+})

@@ -71,3 +71,6 @@ __pycache__/
 
 # Worktree-каталоги агентов: вне индекса (конвенция .claude/worktrees/<имя>).
 .claude/worktrees/
+
+# Черновик сообщения коммита (пишем текст в файл, а не в команду — D-046).
+.git-commit-msg.txt

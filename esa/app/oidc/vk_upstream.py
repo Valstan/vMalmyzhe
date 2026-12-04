@@ -27,9 +27,6 @@ email ТОЛЬКО если у нашего аккаунта email_verified (а�
 
 from __future__ import annotations
 
-import hashlib
-import hmac
-import json
 import logging
 import secrets
 import time
@@ -43,10 +40,13 @@ from sqlalchemy.exc import IntegrityError
 
 from ..accounts import find_user_by_email
 from ..auth import _secret  # секрет подписи — тот же, что у сессии
-from ..b64 import b64d, b64e
 from ..config import get_vk_app_id, get_vk_redirect_uri
 from ..config import get_session_cookie_domain, get_session_cookie_secure
 from ..models import RadarUser
+
+# Подпись блоба — правило ОДНО на сервис (app/signed.py): формат и разбор
+# общие с сессионным токеном (промт КАРМАНА #1260).
+from ..signed import open_signed, seal_signed
 
 # Правило «куда ведёт возврат» живёт в одном месте на сервис —
 # app/return_target.py (промт КАРМАНА #554). Раньше оно было написано здесь,
@@ -133,9 +133,10 @@ def sign_oauth_state(payload: Dict[str, Any], *, _now: Optional[float] = None) -
     now = time.time() if _now is None else _now
     body = dict(payload)
     body["exp"] = int(now + OAUTH_STATE_TTL)
-    body_b64 = b64e(json.dumps(body, separators=(",", ":")).encode())
-    sig = hmac.new(_secret(), body_b64.encode(), hashlib.sha256).digest()
-    return f"{body_b64}.{b64e(sig)}"
+    # Подпись блоба — правило ОДНО на сервис (app/signed.py): тот же формат
+    # «b64url(json).b64url(hmac)», что и у сессионного токена, значит и
+    # реализация одна (промт КАРМАНА #1260).
+    return seal_signed(body, _secret())
 
 
 def verify_oauth_state(blob: str, *, _now: Optional[float] = None) -> Optional[Dict[str, Any]]:
@@ -143,19 +144,23 @@ def verify_oauth_state(blob: str, *, _now: Optional[float] = None) -> Optional[D
 
     Срок — «включительно»: ``exp`` это момент, в который blob УЖЕ мёртв
     (та же граница, что у сессионного токена в ``app/auth.py``).
+
+    Разбор подписи — по общему правилу (app/signed.py::open_signed): мусорный
+    блок — это «не наш», а не исключение. Прежде здесь правило было написано
+    копией правила сессионного токена, и копия ловила меньше исключений:
+    не-объектный payload ронял маршрут в 500 вместо отказа по существу
+    (промт КАРМАНА #1260).
     """
+    payload = open_signed(blob, _secret())
+    if payload is None:
+        return None
+    now = time.time() if _now is None else _now
     try:
-        body_b64, sig_b64 = blob.split(".")
-        expected = hmac.new(_secret(), body_b64.encode(), hashlib.sha256).digest()
-        if not hmac.compare_digest(expected, b64d(sig_b64)):
-            return None
-        payload = json.loads(b64d(body_b64))
-        now = time.time() if _now is None else _now
         if int(payload.get("exp", 0)) <= now:
             return None
-        return payload
-    except (ValueError, TypeError, json.JSONDecodeError):
+    except (TypeError, ValueError):
         return None
+    return payload
 
 
 # ---------------------------------------------------------------------------
