@@ -4,6 +4,7 @@ import { getPayload } from 'payload'
 import { notFound } from 'next/navigation'
 
 import { SITE_NAME } from '../../../lib/site'
+import { pagePath } from '../../../lib/postPaths'
 import { decodeSlugParam } from '../../../lib/slugParam'
 import { degraded, withRetry } from '../../../lib/withRetry'
 import { metaDescription } from '../../../lib/lexicalText'
@@ -64,7 +65,7 @@ export async function pageMeta(slug: string): Promise<Metadata> {
       // Кодируем ДЕКОДИРОВАННЫЙ slug: параметр приходит уже закодированным,
       // и encodeURIComponent поверх давал двойное экранирование ('%25D0%BF…')
       // — канонический адрес вёл бы в никуда.
-      alternates: { canonical: `/pages/${encodeURIComponent(decoded)}` },
+      alternates: { canonical: pagePath(decoded) },
     }
   } catch (err) {
     return degraded('PageView/pageMeta', {}, err)

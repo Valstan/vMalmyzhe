@@ -4,6 +4,7 @@ import { getPayload } from 'payload'
 
 import { degraded, withRetry } from '../../../lib/withRetry'
 import { findPosts, getSections } from '../../../lib/portal'
+import { pagePath, sectionPath } from '../../../lib/postPaths'
 import { BannerSlot, getFeedBanners } from '../components/BannerSlot'
 import { FaqSection } from '../components/FaqSection'
 import { PostList, SectionChips } from '../components/PostList'
@@ -48,14 +49,14 @@ export async function HomeView() {
           {home?.intro ? <p className="home-hero__intro">{home.intro}</p> : null}
           <div className="home-hero__actions">
             <Link className="button" href="/news">Читать новости</Link>
-            <Link className="button button--secondary" href="/news/section/afisha">Смотреть афишу</Link>
+            <Link className="button button--secondary" href={sectionPath('afisha')}>Смотреть афишу</Link>
           </div>
         </div>
         <div className="today-card">
           <span className="eyebrow">Сегодня в Малмыже</span>
           <strong>Будьте в курсе событий рядом с домом</strong>
           <p>Афиша, важные сообщения и свежие публикации района.</p>
-          <Link href="/news/section/afisha">Что происходит сегодня →</Link>
+          <Link href={sectionPath('afisha')}>Что происходит сегодня →</Link>
         </div>
       </section>
 
@@ -94,7 +95,7 @@ export async function HomeView() {
             <h2>Афиша района</h2>
             <div className="event-row"><b>Сб</b><span><strong>Семейный выходной</strong><small>События для всей семьи</small></span></div>
             <div className="event-row"><b>Вс</b><span><strong>Культура и спорт</strong><small>Выбирайте, куда сходить</small></span></div>
-            <Link className="button" href="/news/section/afisha">Вся афиша</Link>
+            <Link className="button" href={sectionPath('afisha')}>Вся афиша</Link>
           </section>
           <BannerSlot zone="sidebar" />
         </aside>
@@ -104,14 +105,14 @@ export async function HomeView() {
         <div className="section-heading"><div><span className="eyebrow">Всегда под рукой</span><h2>Полезно жителям</h2></div></div>
         <div className="service-grid">
           <Link href="/search?q=транспорт"><span>▣</span>Транспорт</Link>
-          <Link href="/news/section/zhkh"><span>⌂</span>ЖКХ и благоустройство</Link>
+          <Link href={sectionPath('zhkh')}><span>⌂</span>ЖКХ и благоустройство</Link>
           <Link href="/search?q=медицина"><span>✚</span>Медицина</Link>
           <Link href="/search?q=службы"><span>☎</span>Важные службы</Link>
         </div>
       </section>
 
       <section className="portal-section business-section">
-        <div className="section-heading"><div><span className="eyebrow">Покупаем у своих</span><h2>Местный бизнес</h2></div><Link href="/pages/reklama">Разместить рекламу →</Link></div>
+        <div className="section-heading"><div><span className="eyebrow">Покупаем у своих</span><h2>Местный бизнес</h2></div><Link href={pagePath('reklama')}>Разместить рекламу →</Link></div>
         <div className="business-grid">
           <article><span className="ad-label">Реклама</span><h3>Предприятия Малмыжа</h3><p>Товары и услуги рядом с домом.</p></article>
           <article><span className="ad-label">Каталог</span><h3>Мастера и ИП района</h3><p>Найдите нужного специалиста.</p></article>

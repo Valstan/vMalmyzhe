@@ -315,8 +315,41 @@ describe('POST /api/ingest/posts', () => {
     expect(json.warnings.join()).toContain('images incomplete')
   })
 
-  it('источник прямо сказал «без картинок» — обложка и галерея снимаются', async () => {
-    // Раньше обложка и галерея снимались «undefined» — а для Payload это «поле
+  it('новый пост при неполной доставке: журнал говорит, что остались ДОВЕЗЁННЫЕ картинки', async () => {
+    // Причина (промт КАРМАНА #1295). Предупреждение стояло одно на оба случая:
+    // «previous pictures kept» — «остались прежние картинки». Для поста, который
+    // УЖЕ есть, это правда; для НОВОГО поста прежних картинок нет — там
+    // «остались» довезённые, то есть у нового поста НЕПОЛНЫЙ список картинок.
+    //
+    // Значит, журнал доставки врал: оператор (и шлюз Сарафана) читал
+    // «остались прежние» и не видел, что у нового поста картинок меньше, чем
+    // прислал источник.
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).includes('prohukha')) throw new Error('HTTP 404')
+        return new Response(Buffer.from([1, 2, 3]), {
+          headers: { 'content-type': 'image/jpeg' },
+        })
+      }),
+    )
+
+    const res = await deliver({
+      ...validPost,
+      images: ['https://cdn.test/a.jpg', 'https://cdn.test/prohukha.jpg'],
+    })
+    expect(res.status).toBe(201)
+
+    const json = await res.json()
+    const warning = json.warnings.join()
+    expect(warning).toContain('images incomplete')
+    // Прежних картинок у нового поста нет — и журнал не должен говорить, что
+    // они «остались».
+    expect(warning).not.toContain('previous pictures kept')
+    expect(warning).toContain('the new post keeps the delivered pictures')
+  })
+
+  it('источник прямо сказал «без картинок» — обложка и галерея снимаются', async () => {    // Раньше обложка и галерея снимались «undefined» — а для Payload это «поле
     // не передано», то есть прежнее значение. Ссылка оставалась на файлы,
     // которые освобождались, — картинка исчезала с чужого места молча (FK).
     db.posts = [

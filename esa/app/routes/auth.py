@@ -19,15 +19,13 @@ from ..accounts import (
     AccountError,
     LoginIn,
     RegisterIn,
-    find_user_by_login,
+    login_user,
     register_user,
 )
 from ..auth import (
     session_cookie,
     session_cookie_attrs,
-    verify_login_password,
 )
-from ..clock import utcnow
 from ..db import session_scope
 from ._errors import account_error_response
 from ._limits import enforce_ip_rate
@@ -103,22 +101,15 @@ async def login(request: Request, body: LoginIn, response: Response):
     # ограничения частоты.
     enforce_ip_rate(request, "auth")
     async with session_scope() as session:
-        user = await find_user_by_login(session, body.login)
-        # Проверка пароля выполняется ВСЕГДА — и на несуществующем юзере, и у
-        # соц-only аккаунта без пароля (фиктивный хэш не храним — просто ровняем
-        # стоимость ответа, не выдавая enumeration по таймингу scrypt).
-        # Раньше здесь было короткое замыкание `bool(user) and verify_password(...)`:
-        # ответ на несуществующий логин приходил за ~0.002 мс против ~50 мс, и по
-        # времени логини перебирались (промт КАРМАНА #422).
-        ok = verify_login_password(body.password, user)
-        # ``user is None`` — несуществующий логин. Проверка явная, а не «повезло»,
-        # что короткое замыкание `not ok` не дошло до ``user.is_active``: при
-        # «успешной» проверке по фиктивному хэшу обращение к None поднимало
-        # AttributeError → 500 вместо 401 (промт КАРМАНА #526).
-        if not ok or user is None or not user.is_active:
+        # Правило входа — ОДНО место (app/accounts.py::login_user): найти по
+        # логину, проверить пароль (всегда — и на несуществующем логине, и у
+        # соц-only аккаунта без пароля: стоимость ответа ровняется, перебор по
+        # таймингу невозможен), проверить активность, записать время последнего
+        # входа. Прежде тот же ход был написан здесь копией, а в
+        # app/routes/internal.py — второй копией (промт КАРМАНА #1295).
+        user = await login_user(session, body.login, body.password)
+        if user is None:
             raise HTTPException(status_code=401, detail="Неверный логин или пароль")
-        user.last_login_at = utcnow()
-        await session.commit()
         set_session_cookie(response, user)
         return {"ok": True, "role": user.role, "login": user.login}
 

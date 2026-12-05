@@ -2,6 +2,7 @@ import Link from 'next/link'
 import React, { Suspense } from 'react'
 
 import { METRIKA_ID } from '../../../lib/metrika'
+import { pagePath, sectionPath } from '../../../lib/postPaths'
 import type { NavItem } from '../../../lib/siteNav'
 import { AUTHOR_CREDIT, AUTHOR_URL, CONTACTS, SERVICES_CATALOG_URL, SITE_NAME } from '../../../lib/site'
 import { AuthBadge } from './AuthBadge'
@@ -27,14 +28,18 @@ export function SiteChrome({
   children: React.ReactNode
 }) {
   const brand = chrome?.brand || SITE_NAME
+  // Адреса рубрик и статических страниц — из общего правила
+  // (`lib/postPaths.ts`), а не руками: правило «как выглядит адрес рубрики и
+  // страницы» живёт в одном месте (промт КАРМАНА #1282), и рукописный адрес
+  // — это копия правила, которая с ним разъезжается. Строки — прежние.
   const nav = chrome?.nav?.length
     ? chrome.nav
     : [
         { label: 'Новости', href: '/news' },
-        { label: 'Афиша', href: '/news/section/afisha' },
-        { label: 'Объявления', href: '/news/section/obyavleniya' },
-        { label: 'Культура и спорт', href: '/news/section/kultura-sport' },
-        { label: 'История Малмыжа', href: '/news/section/istoriya-malmyzha' },
+        { label: 'Афиша', href: sectionPath('afisha') },
+        { label: 'Объявления', href: sectionPath('obyavleniya') },
+        { label: 'Культура и спорт', href: sectionPath('kultura-sport') },
+        { label: 'История Малмыжа', href: sectionPath('istoriya-malmyzha') },
         { label: 'Поиск', href: '/search' },
       ]
   const copyright = chrome?.copyright || `© ${new Date().getFullYear()} ${SITE_NAME}`
@@ -100,14 +105,14 @@ export function SiteChrome({
           <div>
             <strong>Разделы</strong>
             <Link href="/news">Новости</Link>
-            <Link href="/news/section/afisha">Афиша</Link>
-            <Link href="/news/section/obyavleniya">Объявления</Link>
+            <Link href={sectionPath('afisha')}>Афиша</Link>
+            <Link href={sectionPath('obyavleniya')}>Объявления</Link>
           </div>
           <div>
             <strong>Портал</strong>
             <Link href="/search">Поиск</Link>
-            <Link href="/pages/o-proekte">О проекте</Link>
-            <Link href="/pages/reklama">Разместить рекламу</Link>
+            <Link href={pagePath('o-proekte')}>О проекте</Link>
+            <Link href={pagePath('reklama')}>Разместить рекламу</Link>
           </div>
           <div>
             <strong>Связаться</strong>

@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { buildRedirectUri, getEsaConfig, normalizeUrl } from './esa'
 
@@ -110,5 +110,92 @@ describe('getEsaConfig', () => {
     expect(getEsaConfig()?.redirectUri).toBe(
       'https://xn--80adkdyec4j.xn--p1ai/auth/esa/callback',
     )
+  })
+})
+
+// ── Отказ «ЕСА не настроена» должен быть виден (промт КАРМАНА #1295) ───────
+//
+// Три из четырёх случаев, когда конфиг ЕСА не собирается, — это ОШИБКА
+// НАСТРОЙКИ оператора (опечатка в prod-env), а не штатное «входа нет».
+// Прежде все три проходили молча: вход выключался целиком, а в журнале не
+// было ни одной строки — «вход сломался» и «опечатались в окружении»
+// выглядели одинаково.
+describe('getEsaConfig — отказ называет свой факт', () => {
+  const saved = { ...process.env }
+  let errors: string[] = []
+
+  /**
+   * Свежий экземпляр модуля: в нём пуста память «уже сообщённых» причин,
+   * поэтому каждый теск считает свои строки сам (и не зависит от порядка).
+   */
+  const freshConfig = async () => {
+    vi.resetModules()
+    const mod = await import('./esa')
+    return mod.getEsaConfig
+  }
+
+  beforeEach(() => {
+    errors = []
+    vi.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+      errors.push(args.map((a) => String(a)).join(' '))
+    })
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    process.env = { ...saved }
+    vi.restoreAllMocks()
+  })
+
+  it('битый ESA_ISSUER_URL — вход выключен И в журнале есть строка', async () => {
+    process.env.ESA_CLIENT_SECRET_PORTAL = 'x'
+    process.env.NEXT_PUBLIC_SERVER_URL = 'https://вмалмыже.рф'
+    process.env.ESA_ISSUER_URL = 'вход.вмалмыже.рф' // без схемы
+
+    const config = await freshConfig()
+    expect(config()).toBeNull()
+    expect(errors.join('\n')).toContain('ESA_ISSUER_URL')
+  })
+
+  it('битый ESA_REDIRECT_URI — вход выключен И в журнале есть строка', async () => {
+    process.env.ESA_CLIENT_SECRET_PORTAL = 'x'
+    process.env.NEXT_PUBLIC_SERVER_URL = 'https://вмалмыже.рф'
+    process.env.ESA_REDIRECT_URI = 'не адрес'
+
+    const config = await freshConfig()
+    expect(config()).toBeNull()
+    expect(errors.join('\n')).toContain('ESA_REDIRECT_URI')
+  })
+
+  it('без SERVER_URL и без REDIRECT_URI — вход выключен И в журнале есть строка', async () => {
+    process.env.ESA_CLIENT_SECRET_PORTAL = 'x'
+    vi.stubEnv('NEXT_PUBLIC_SERVER_URL', undefined)
+    delete process.env.ESA_REDIRECT_URI
+
+    const config = await freshConfig()
+    expect(config()).toBeNull()
+    expect(errors.join('\n')).toContain('NEXT_PUBLIC_SERVER_URL')
+  })
+
+  it('причина называется ОДИН раз — журнал не заливается на каждый запрос', async () => {
+    process.env.ESA_CLIENT_SECRET_PORTAL = 'x'
+    process.env.NEXT_PUBLIC_SERVER_URL = 'https://вмалмыже.рф'
+    process.env.ESA_ISSUER_URL = 'вход.вмалмыже.рф'
+
+    const config = await freshConfig()
+    config()
+    config()
+    config()
+
+    expect(errors).toHaveLength(1)
+  })
+
+  it('нет секрета — тишина: это штатное «вход не настроен», а не поломка', async () => {
+    delete process.env.ESA_CLIENT_SECRET_PORTAL
+    process.env.NEXT_PUBLIC_SERVER_URL = 'https://вмалмыже.рф'
+
+    const config = await freshConfig()
+    expect(config()).toBeNull()
+    expect(errors).toHaveLength(0)
   })
 })

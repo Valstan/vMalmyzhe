@@ -34,8 +34,8 @@ export const postPath = (slug?: string | null): string =>
 export const sectionPath = (slug?: string | null): string =>
   `/news/section/${encodeURIComponent(slug ?? '')}`
 
-/** Адрес статической страницы — путь от корня (внутри модуля: наружу — `pageUrl`). */
-const pagePath = (slug?: string | null): string =>
+/** Адрес статической страницы — путь от корня. */
+export const pagePath = (slug?: string | null): string =>
   `/pages/${encodeURIComponent(slug ?? '')}`
 
 /** Адрес новости — абсолютный (машинные каналы: RSS, llms.txt, карта сайта). */

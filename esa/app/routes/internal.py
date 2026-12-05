@@ -32,14 +32,12 @@ from ..accounts import (
     AccountError,
     LoginIn,
     RegisterIn,
-    find_user_by_login,
+    login_user,
     register_user,
 )
 from ..auth import (
     session_cookie,
-    verify_login_password,
 )
-from ..clock import utcnow
 from ..config import get_internal_token
 from ..db import session_scope
 from ..services_catalog import get_services
@@ -147,16 +145,12 @@ async def internal_login(request: Request, body: InternalLoginIn):
     """Вход по логину/паролю → идентичность + сессионный токен ЕСА."""
     require_internal_access(request)
     async with session_scope() as session:
-        user = await find_user_by_login(session, body.login)
-        # Проверка пароля — всегда (стоимость ответа не выдаёт, есть ли логин).
-        ok = verify_login_password(body.password, user)
-        # ``user is None`` — несуществующий логин (проверка явная, см.
-        # routes/auth.py: раньше короткое замыкание не доходило до обращения к
-        # None, и «успешная» проверка по фиктивному хэшу давала 500).
-        if not ok or user is None or not user.is_active:
+        # Правило входа — ОДНО место (app/accounts.py::login_user): тот же ход,
+        # что и в публичном /api/auth/login. Прежде он был написан здесь копией
+        # (промт КАРМАНА #1295).
+        user = await login_user(session, body.login, body.password)
+        if user is None:
             raise HTTPException(status_code=401, detail="Неверный логин или пароль")
-        user.last_login_at = utcnow()
-        await session.commit()
         payload = _auth_response(user)
     _audit.info("internal: login ok login=%s sub=%s", user.login, user.sub)
     return payload

@@ -65,13 +65,23 @@ describe('адрес новости и рубрики — одно место', 
   })
 
   it('правило не переписано руками ещё где-то', () => {
-    // Сканер копий. Признак копии — файл, где адрес новости или рубрики
-    // собирается вручную (то есть в нём есть `encodeURIComponent` и слово
-    // `/news`). Живое правило живёт в `lib/postPaths.ts`; в любом другом файле
-    // исходников собирать адрес руками нельзя.
+    // Сканер копий. Признак копии — файл, где адрес новости, рубрики или
+    // статической страницы собирается ВРУЧНУЮ. Живое правило живёт в
+    // `lib/postPaths.ts`; в любом другом файле исходников собирать такой адрес
+    // нельзя.
     //
     // Комментарии не в счёт: упоминание адреса в комментарии копией правила
     // не является.
+    //
+    // ⚠️ Признак — ДВА, а не один (промт КАРМАНА #1295). Прежний сканер искал
+    // только `encodeURIComponent` + `/news` — и потому НЕ ВИДЕЛ копии:
+    //   * рукописный адрес рубрики ('/news/section/afisha') — без
+    //     `encodeURIComponent`, то есть под условие не попадал; он жил в
+    //     запасном меню шапки и в подвале;
+    //   * рукописный адрес статической страницы ('/pages/${…}') — с
+    //     `encodeURIComponent`, но без '/news'.
+    // То есть копии правила были на месте, а сканер молчал: «сканер молчит» —
+    // не «копий нет».
     const offenders: string[] = []
     for (const file of walk(srcDir)) {
       const rel = file.slice(srcDir.length)
@@ -84,9 +94,14 @@ describe('адрес новости и рубрики — одно место', 
           return !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*')
         })
         .join('\n')
-      if (code.includes('encodeURIComponent') && code.includes('/news')) {
-        offenders.push(rel)
-      }
+      // Адрес, собираемый руками: кодирование slug'а рядом с префиксом.
+      const built =
+        code.includes('encodeURIComponent') && (code.includes('/news') || code.includes('/pages'))
+      // Готовый адрес, вписанный строкой. Шаблон маршрута ('/pages/[slug]')
+      // — не адрес страницы, а маска для сброса кэша: его не считаем.
+      const literals = code.match(/['"`]\/(news\/section|pages)\/[^'"`]*['"`]/g) ?? []
+      const hardcoded = literals.some((literal) => !literal.includes('['))
+      if (built || hardcoded) offenders.push(rel)
     }
     expect(offenders).toEqual([])
   })
