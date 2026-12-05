@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { buildRedirectUri, ESA_ISSUER_DEFAULT, esaIssuerUrl, getEsaConfig, normalizeUrl } from './esa'
+import { esaIssuerUrl as esaIssuerUrlRule } from '../securityHeaders.mjs'
 
 // Строка, зарегистрированная у Сарафана и отправленная ему письмом
 // (mailbox/to-brain/2026-09-02-esa-redirect-uri-exact-string.md). Меняется
@@ -277,5 +278,71 @@ describe('esaIssuerUrl — адрес ЕСА', () => {
       if (code.includes('xn--b1ae3a1a')) offenders.push(rel)
     }
     expect(offenders).toEqual([])
+  })
+
+  it('адрес ЕСА из окружения читается ОДНИМ правилом — а не копией', () => {
+    // Сканер копий (промт КАРМАНА #1338). Признак копии — прямое чтение
+    // `ESA_ISSUER_URL` из окружения через `envValueOr`: это и есть правило
+    // «какой адрес у ЕСА», написанное своими словами.
+    //
+    // Что из этого следовало. Правило было написано ДВАЖДЫ — в сборке
+    // (`lib/securityHeaders.mjs::esaOriginForCsp`) и в рантайме (здесь), — и
+    // копии разошлись в ОДНОМ случае (значение задано, но не разбирается как
+    // http(s)-адрес): рантайм отвечал «не настроено» (вход выключен, строка в
+    // журнале — промт КАРМАНА #1295), а сборка молча брала запасной адрес.
+    // То есть правка в одной копии не доезжала до другой.
+    //
+    // Каноническое место — `lib/securityHeaders.mjs` (plain ESM: правило нужно
+    // и миру сборки, и миру рантайма). В любом другом файле исходников
+    // прямого чтения `ESA_ISSUER_URL` через `envValueOr` быть не должно.
+    //
+    // Комментарии не в счёт: упоминание адреса в комментарии копией правила
+    // не является.
+    const srcDir = fileURLToPath(new URL('../..', import.meta.url))
+    const walk = (dir: string): string[] => {
+      const found: string[] = []
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith('.')) continue
+        const full = `${dir}${entry.name}`
+        if (entry.isDirectory()) found.push(...walk(`${full}/`))
+        else if (/\.(ts|tsx|mjs)$/.test(entry.name)) found.push(full)
+      }
+      return found
+    }
+    const offenders: string[] = []
+    for (const file of walk(srcDir)) {
+      const rel = file.slice(srcDir.length)
+      if (rel === 'lib/securityHeaders.mjs') continue
+      if (/\.test\.(ts|tsx)$/.test(file)) continue
+      const code = readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => {
+          const trimmed = line.trim()
+          return !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*')
+        })
+        .join('\n')
+      if (/envValueOr\(\s*process\.env\.ESA_ISSUER_URL/.test(code)) offenders.push(rel)
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('рантайм и сборка берут адрес из одного места', () => {
+    // Рантайм (`lib/auth/esa.ts`) и сборка (`lib/securityHeaders.mjs`) должны
+    // давать ОДИН И ТОТ ЖЕ адрес по одному и тому же окружению: правило одно.
+    const saved = { ...process.env }
+    afterEach(() => {
+      process.env = { ...saved }
+    })
+
+    for (const value of [
+      undefined,
+      '   ',
+      'https://вход.вмалмыже.рф/',
+      'javascript:alert(1)',
+    ]) {
+      if (value === undefined) delete process.env.ESA_ISSUER_URL
+      else process.env.ESA_ISSUER_URL = value
+      expect(esaIssuerUrl()).toBe(esaIssuerUrlRule({ ESA_ISSUER_URL: process.env.ESA_ISSUER_URL }))
+    }
   })
 })

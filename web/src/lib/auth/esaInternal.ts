@@ -75,6 +75,25 @@ export type EsaResult<T> = { ok: true; value: T } | { ok: false; status: number;
 
 const TIMEOUT_MS = 5_000
 
+// Правило «адрес сервиса из окружения» — ОДНО место на портал (промт КАРМАНА
+// #1338).
+//
+// Причина. Правило было написано ДВАЖДЫ, символ в символ одно и то же:
+// `esaInternalUrl` (адрес внутреннего API) и `esaPublicUrl` (публичный адрес
+// для ВК-входа). Копия копии: правка в одной не доезжала до другой — решение
+// «срезать ли хвостовой слэш» или «считать ли пробельное значение заданным»
+// могло поменяться в одной половине и разойтись с другой. Ровно тот дефект
+// («правка в одной копии — не правка, а расхождение»), который проект закрывает
+// для адресов новости и рубрики (#1282, #1295) и для правила «какой адрес у
+// ЕСА» (#1338).
+//
+// Правило: значение из окружения (пустое или ПРОБЕЛЬНОЕ — «не задано», см.
+// `lib/envValue.ts`), хвостовой слэш снят; «не задано» — адреса нет (null).
+const esaAddressFromEnv = (raw: string | undefined): string | null => {
+  const value = envValueOr(raw, '')
+  return value ? value.replace(/\/$/, '') : null
+}
+
 // Адрес внутреннего API ЕСА. Без дефолта: неизвестный адрес — это «входа нет»,
 // а не «вход куда-то попал».
 //
@@ -83,10 +102,7 @@ const TIMEOUT_MS = 5_000
 // Причина (промт КАРМАНА #1198): правило было написано здесь своими словами
 // (`(process.env.X || '').trim()`) — копия общего правила, и копии разъезжаются
 // с каноном. Так же читает окружение сервис ЕСА (`esa/app/config.py::_env`).
-export const esaInternalUrl = (): string | null => {
-  const raw = envValueOr(process.env.ESA_INTERNAL_URL, '')
-  return raw ? raw.replace(/\/$/, '') : null
-}
+export const esaInternalUrl = (): string | null => esaAddressFromEnv(process.env.ESA_INTERNAL_URL)
 
 // Общий токен сервер-сервер. Пустой = внутренний API недоступен.
 const esaInternalToken = (): string => envValueOr(process.env.ESA_INTERNAL_TOKEN, '')
@@ -235,7 +251,5 @@ export const esaServices = async (): Promise<EsaResult<EsaService[]>> => {
 }
 
 // Публичный адрес ЕСА для ВК-входа: браузер идёт туда сам, без прокси.
-export const esaPublicUrl = (): string | null => {
-  const raw = envValueOr(process.env.ESA_PUBLIC_URL, '')
-  return raw ? raw.replace(/\/$/, '') : null
-}
+// Тот же адрес из окружения — тем же правилом (`esaAddressFromEnv` выше).
+export const esaPublicUrl = (): string | null => esaAddressFromEnv(process.env.ESA_PUBLIC_URL)

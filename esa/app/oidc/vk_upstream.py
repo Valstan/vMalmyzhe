@@ -42,6 +42,7 @@ from ..accounts import find_user_by_email
 from ..auth import _secret  # секрет подписи — тот же, что у сессии
 from ..config import get_vk_app_id, get_vk_redirect_uri
 from ..config import get_session_cookie_domain, get_session_cookie_secure
+from ..external import external_text
 from ..models import RadarUser
 
 # Подпись блоба — правило ОДНО на сервис (app/signed.py): формат и разбор
@@ -209,11 +210,11 @@ def build_vk_authorize(next_url: str) -> Tuple[str, str]:
 # Правило одно на сервис: значение извне приводится к ожидаемому виду в одном
 # месте, а мусорное поле — это «поля нет», а не падение. Отказ по существу —
 # только ``user_id``: без него аккаунт не опознать.
-
-
-def _external_text(value: Any) -> str:
-    """Текст из внешнего значения: строка — по краям обрезанная, не строка — пусто."""
-    return value.strip() if isinstance(value, str) else ""
+#
+# ⚠️ Само правило — в ``app/external.py::external_text`` (промт КАРМАНА #1338).
+# Раньше оно было написано здесь копией, а в ``app/oidc/branding.py`` — второй
+# копией, символ в символ одно и то же, — и правка в одной не доезжала до
+# другой.
 
 
 def _external_int(value: Any) -> Optional[int]:
@@ -246,9 +247,9 @@ def _vk_profile(user: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return None
     return {
         "user_id": vk_id,
-        "email": _external_text(user.get("email")) or None,
-        "first_name": _external_text(user.get("first_name")),
-        "last_name": _external_text(user.get("last_name")),
+        "email": external_text(user.get("email")) or None,
+        "first_name": external_text(user.get("first_name")),
+        "last_name": external_text(user.get("last_name")),
     }
 
 
