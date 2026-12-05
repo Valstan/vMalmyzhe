@@ -376,7 +376,7 @@ async def fetch_vk_user(
 # ---------------------------------------------------------------------------
 
 
-async def _backfill_email(session, row: RadarUser, email: Optional[str]) -> None:
+async def _backfill_email(session, row: RadarUser, email: Optional[str]) -> RadarUser:
     """Дозаполнить пустой ``email`` у найденного ряда (мандат brain 2026-09-05).
 
     До этого ``email`` писался **только при создании ряда**: аккаунт, заведённый
@@ -402,9 +402,26 @@ async def _backfill_email(session, row: RadarUser, email: Optional[str]) -> None
     ``find_user_by_email``): раньше та же проверка была написана здесь копией,
     а в двух других местах (регистрация и создание аккаунта при ВК-входе) её
     не было вовсе — и оба пути падали на уникальном индексе (500).
+
+    ⚠️ Гонка (промт КАРМАНА #1274). Проверка занятости и запись адреса — две
+    разные операции, и между ними есть окно: параллельный вход другого
+    человека занимает адрес именно в этом окне, и запись падает на
+    ``uq_radar_users_email_lower``. ``IntegrityError`` здесь никто не ловил, а
+    маршрут ``/auth/vk/callback`` ловит только ``VkUpstreamError``/
+    ``VkAccountDisabled`` — то есть гонка давала **500 на ПУБЛИЧНОМ входе**:
+    человек, который только что правильно вошёл через ВК, получал «сервер
+    сломался» вместо сессии.
+
+    Ровно тот же класс, что закрыт в промте КАРМАНА #911 для ветки «создать
+    аккаунт» и в промте КАРМАНА #554 для регистрации: уникальный индекс не
+    должен отдавать 500. Вход важнее claim'а — адрес не дозаполняем, след — в
+    журнале.
+
+    Возвращает аккаунт, которым можно пользоваться дальше: после отката
+    ORM-объект протухает, поэтому ряд перечитывается из базы.
     """
     if not email or row.email:
-        return
+        return row
 
     taken = await find_user_by_email(session, email, exclude_id=row.id)
     if taken is not None:
@@ -415,12 +432,33 @@ async def _backfill_email(session, row: RadarUser, email: Optional[str]) -> None
             row.sub,
             taken.id,
         )
-        return
+        return row
 
+    # Идентификаторы — ДО записи: после отката (см. ниже) атрибуты ORM-объекта
+    # протухают, и читать их уже нельзя.
+    row_id = row.id
+    row_sub = row.sub
     row.email = email
     row.email_verified = True  # адрес пришёл от ВК — ВК его подтверждал
-    await session.commit()
-    audit.info("vk-login: email backfilled for sub=%s vk_id=%s", row.sub, row.vk_user_id)
+    try:
+        await session.commit()
+    except IntegrityError:
+        # Гонка (см. докстринг): адрес заняли параллельно. Откат и след в
+        # журнале; вход продолжается — вход важнее claim'а.
+        await session.rollback()
+        audit.warning(
+            "vk-login: email backfill skipped for sub=%s — address taken concurrently",
+            row_sub,
+        )
+        refreshed = await session.get(RadarUser, row_id)
+        if refreshed is None:
+            # Ряд исчез между проверкой и записью — такого быть не может (мы
+            # только что обновляли его), и маскировать чужое состояние нечем:
+            # отдаём исключение как есть.
+            raise
+        return refreshed
+    audit.info("vk-login: email backfilled for sub=%s vk_id=%s", row_sub, row.vk_user_id)
+    return row
 
 
 async def _find_by_vk_user_id(session, vk_id: int) -> Optional[RadarUser]:
@@ -457,8 +495,7 @@ async def find_or_create_user(session, vk_user: Dict[str, Any]) -> RadarUser:
     if row is not None:
         if not row.is_active:
             raise VkAccountDisabled("Аккаунт деактивирован")
-        await _backfill_email(session, row, email)
-        return row
+        return await _backfill_email(session, row, email)
 
     if email:
         by_email = await find_user_by_email(session, email)
@@ -480,10 +517,40 @@ async def find_or_create_user(session, vk_user: Dict[str, Any]) -> RadarUser:
             and by_email.is_active
             and by_email.vk_user_id is None
         ):
-            by_email.vk_user_id = vk_id
-            if name and not by_email.display_name:
-                by_email.display_name = name
-            await session.commit()
+            try:
+                by_email.vk_user_id = vk_id
+                if name and not by_email.display_name:
+                    by_email.display_name = name
+                await session.commit()
+            except IntegrityError:
+                # Гонка (промт КАРМАНА #1274). Проверка «у этого аккаунта ещё
+                # нет vk_user_id» и запись — две разные операции, и между ними
+                # есть окно: параллельный вход ТОГО ЖЕ человека (двойной клик
+                # по кнопке, две вкладки) занимает ``vk_user_id`` именно в этом
+                # окне, и запись падает на ``uq_radar_users_vk_user_id``.
+                #
+                # ``IntegrityError`` и здесь никто не ловил — маршрут ловит
+                # только ``VkUpstreamError``/``VkAccountDisabled``, то есть
+                # гонка давала 500 на ПУБЛИЧНОМ входе. Ветка «создать аккаунт»
+                # тот же класс закрывает (промт КАРМАНА #911) — то есть правило
+                # было применено к половине сценария.
+                #
+                # Разбор — как в ветке «создать аккаунт»: спрашиваем у базы,
+                # кто теперь владеет этим ``vk_user_id``, и отдаём ЕГО аккаунт —
+                # это тот же человек, вход продолжается. Никого не нашли —
+                # отказ не наш, отдаём исключение как есть (чужую ошибку не
+                # маскируем).
+                await session.rollback()
+                winner = await _find_by_vk_user_id(session, vk_id)
+                if winner is None:
+                    raise
+                audit.info(
+                    "vk-login: гонка привязки разрешена — вернули аккаунт, "
+                    "привязанный параллельно (vk_id=%s sub=%s)",
+                    vk_id,
+                    winner.sub,
+                )
+                return await _backfill_email(session, winner, email)
             audit.info("vk-login: linked vk_id=%s to sub=%s via email", vk_id, by_email.sub)
             return by_email
         if by_email is not None:
@@ -547,8 +614,7 @@ async def find_or_create_user(session, vk_user: Dict[str, Any]) -> RadarUser:
                 vk_id,
                 winner.sub,
             )
-            await _backfill_email(session, winner, email)
-            return winner
+            return await _backfill_email(session, winner, email)
         # Адрес мог занять параллельный вход ДРУГОГО человека: адрес уникален
         # по ``lower(email)`` (``uq_radar_users_email_lower``). Вход важнее
         # claim'а — аккаунт создаём без адреса, след в журнале (та же логика,
