@@ -46,6 +46,54 @@ const ESA_CALLBACK_PATH = '/api/auth/callback'
 // allowlist клиента комнаты (`lib/secretsVault.ts`) и в `.env.example`.
 export const ESA_SECRET_NAME = 'ESA_CLIENT_SECRET_PORTAL'
 
+// ── Отказ «ЕСА не настроена» должен быть виден ──────────────────────────────
+//
+// Причина (промт КАРМАНА #1295). `getEsaConfig()` возвращает `null` в ЧЕТЫРЁХ
+// случаях, и только один из них — штатный:
+//
+//   * секрета нет — это «вход не настроен» (graceful-degrade, портал живёт без
+//     входа; так и задумано, и в этом состоянии НИЧЕГО не ломается);
+//   * `ESA_ISSUER_URL` задан, но не разбирается как http(s)-адрес;
+//   * `ESA_REDIRECT_URI` задан, но не разбирается как http(s)-адрес;
+//   * `NEXT_PUBLIC_SERVER_URL` не задан (или задан непригодным) — тогда
+//     `redirect_uri` собрать не из чего.
+//
+// Три последних — это ОШИБКА НАСТРОЙКИ оператора, а не штатное состояние.
+// И вот что было: все три проходили МОЛЧА. Вход выключался целиком —
+// `/api/auth/start`, `/api/auth/callback` и `/api/auth/logout` отвечали 404,
+// `/api/auth/me` отдавал `{enabled:false}`, — и в журнале не было НИ ОДНОЙ
+// строки. То есть «вход сломался» и «оператор опечатался в prod-env» выглядели
+// одинаково, и узнать о поломке можно было только глазами владельца.
+//
+// Ровно тот класс, что проект закрывает для сброса ISR-кэша (#1282), каталога
+// услуг (#1260) и ошибок чтения базы (`lib/withRetry.ts::degraded`): «не знаем»
+// и «нет» — разные вещи, и отказ должен называть свой факт.
+//
+// Тот же класс адреса из окружения рядом уже пишет строку —
+// `lib/site.ts::configuredServerUrlValue` («NEXT_PUBLIC_SERVER_URL не
+// разбирается как http(s)-адрес»). То есть правило «адрес из окружения
+// пригоден?» было написано дважды, и копии разошлись: одна говорит, другая
+// молчит. Теперь обе называют свой факт.
+//
+// Одна строка на ПРИЧИНУ, а не на каждый запрос: конфиг читается на каждом
+// запросе к `/api/auth/*`, и без этого журнал заливался бы одинаковыми
+// строками (то же, что с кулдауном до-тяга секрета в `lib/secretsVault.ts`).
+const reportedConfigFailures = new Set<string>()
+
+/**
+ * Сообщить о сломанной конфигурации ЕСА — один раз на причину.
+ *
+ * Поведение не меняется: конфиг остаётся `null` (вход выключен), меняется
+ * только видимость отказа.
+ */
+const configBroken = (reason: string): null => {
+  if (!reportedConfigFailures.has(reason)) {
+    reportedConfigFailures.add(reason)
+    console.error(`[esa] вход выключен: ${reason}`)
+  }
+  return null
+}
+
 // WHATWG URL Node каноникализирует хост в punycode и приводит регистр, так что
 // «https://вмалмыже.рф» и «https://xn--80adkdyec4j.xn--p1ai» дают одну строку.
 // Хвостовой слэш снимаем только у корня (`new URL('https://h').href` → `https://h/`),
@@ -83,13 +131,21 @@ export const getEsaConfig = (): EsaConfig | null => {
   //     того чтобы взять значение по умолчанию.
   const issuerRaw = process.env.ESA_ISSUER_URL
   const issuer = normalizeUrl(envValueOr(issuerRaw, ESA_ISSUER_DEFAULT))
-  if (!issuer) return null
+  if (!issuer) {
+    return configBroken('ESA_ISSUER_URL не разбирается как http(s)-адрес')
+  }
 
   const redirectRaw = process.env.ESA_REDIRECT_URI
   const redirectUri = isEnvValueSet(redirectRaw)
     ? normalizeUrl(redirectRaw.trim())
     : buildRedirectUri(configuredServerUrl())
-  if (!redirectUri) return null
+  if (!redirectUri) {
+    return configBroken(
+      isEnvValueSet(redirectRaw)
+        ? 'ESA_REDIRECT_URI не разбирается как http(s)-адрес'
+        : 'NEXT_PUBLIC_SERVER_URL не задан или не разбирается как http(s)-адрес — redirect_uri собрать не из чего',
+    )
+  }
 
   const clientId = envValueOr(process.env.ESA_CLIENT_ID, ESA_CLIENT_ID_DEFAULT)
 
