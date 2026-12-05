@@ -20,6 +20,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from ..external import external_text
 from ..hostnames import ascii_host
+from ..return_target import is_absolute_http_url
 
 logger = logging.getLogger(__name__)
 
@@ -127,7 +128,12 @@ async def resolve_brand(next_url: Optional[str], host: Optional[str]) -> dict:
     #
     # Хост приводится к ASCII (punycode) — карта брендов записана в punycode,
     # а кириллический URL даёт hostname с кириллицей (промт КАРМАНА #422).
-    if next_url and next_url.startswith(("http://", "https://")):
+    #
+    # Вопрос «это абсолютный http(s)-адрес?» задаётся общим правилом сервиса
+    # (``app/return_target.py::is_absolute_http_url``, промт КАРМАНА #1389):
+    # прежде он был написан здесь копией, а в ``app/return_target.py`` — ещё
+    # тремя, и правка в одной копии не доезжала до другой.
+    if is_absolute_http_url(next_url):
         try:
             next_host = ascii_host(urlsplit(next_url).hostname or "")
             next_brand = HOST_BRANDS.get(next_host)

@@ -50,11 +50,12 @@
 | Коллекции | `web/src/collections/` | `Users`, `Media`, `Pages`, `Posts`, `Sections`, `Banners` | Схема контента |
 | Глобалы | `web/src/globals/` | `HomeContent`, `SiteHeader`, `SiteFooter` | Тексты главной, шапка, подвал |
 | Правила доступа | `web/src/access/` | `roles` (одно правило ролей), `adminOnly`, `adminOrEditor`, `adminOrSelf`, `authenticatedOrPublished` | Кто что может: право даёт **роль**, а не факт входа |
+| Поля | `web/src/fields/` | `slug.ts` — адрес документа (нормализация + пригодность значения) | Схема контента |
 | Общие библиотеки | `web/src/lib/` | `auth/{esa,esaInternal,nextPath,oidc,session,errors}`, `ingest`, `ingestKeys`, `mediaReferences`, `machineFeeds`, `pagination`, `sections`, `banners`, `metrika`, `faq`, `jsonLd`, `lexicalText`, `text`, `pageNumber`, `canonicalNumber`, `searchParams`, `likePattern`, `serial`, `redirectTarget`, `siteNav`, `envValue`, `RichText`, `format`, `safeRevalidate`, `postPaths`, `withRetry`, `secretsVault`, `site`, `portal`, `slugParam`, `bannerLink`, `securityHeaders.mjs` | Общий стек веба |
 | Хуки | `web/src/hooks/` | `revalidateSiteContent`, `revalidatePost`, `revalidatePageDoc`, `revalidatePortal`, `feedPaths`, `revalidatePaths`, `populatePublishedAt` | ISR-ревалидация и даты |
 | API-маршруты | `web/src/app/api/` | вход (`start`, `callback`, `logout`, `me`, `password`, `vk-return`), `ingest/posts`, `banners/[id]/click` | Наш API (не Payload) |
 | Миграции | `web/src/migrations/` | Снапшоты схемы Payload (`*.ts` + `.sql`) | Схема БД на проде |
-| **ЕСА** | `esa/` | OIDC-провайдер экосистемы: страница входа, каталог сервисов, внутренний API для портала; правило подписи блобов — `esa/app/signed.py`; общее правило входа по логину и паролю — `esa/app/accounts.py::login_user`; правило «куда возвращать после входа» — `esa/app/return_target.py::login_return_target`; правило «значение извне → строка» — `esa/app/external.py::external_text`; правило «набор атрибутов cookie ЕСА и её гашение» — `esa/app/auth.py::esa_cookie_attrs` / `::delete_esa_cookie` | Отдельный сервис, свой стек |
+| **ЕСА** | `esa/` | OIDC-провайдер экосистемы: страница входа, каталог сервисов, внутренний API для портала; правило подписи блобов — `esa/app/signed.py`; общее правило входа по логину и паролю — `esa/app/accounts.py::login_user`; правило «куда возвращать после входа» — `esa/app/return_target.py::login_return_target`; правило «значение — абсолютный http(s)-адрес» — `esa/app/return_target.py::is_absolute_http_url`; правило «значение извне → строка» — `esa/app/external.py::external_text`; правило «набор атрибутов cookie ЕСА и её гашение» — `esa/app/auth.py::esa_cookie_attrs` / `::delete_esa_cookie` | Отдельный сервис, свой стек |
 | Деплой-обвязка | `deploy/` | systemd-юниты (`vmalmyzhe.service`, `esa.service`), nginx-конфиги (`esa.conf`, `esa-tls.conf`, `setka_maps.conf`, `sarafan-tls.conf`, `sarafan_cache.conf`, `sarafan_cache_snippet.conf`, `sarafan-unavailable.html`), хук certbot | Прод-машина |
 | CI/CD | `.github/workflows/` | `ci.yml` (гейты), `deploy-prod.yml`, `deploy-esa.yml`, `apply-migration.yml`, `audit-deps.yml`, `probe-prod.yml`, `vault-*` (зеркало/паспорт/обмен токена), `grant-*` | GitHub Actions |
 | Скрипты воркфлоу | `.github/scripts/` | `vault-mirror.sh`, `vault-grant.sh`, `vault-prompts-section.sh`, `vault-token-swap.sh` | Работа с комнатой КАРМАНА |
@@ -167,6 +168,25 @@
   отвечал 404, а `/api/auth/me` — `{enabled:false}`, хотя парольный вход и
   возврат из ВК-входа от клиента ЕСА не зависят (внутренний API): посетитель
   входил, а выйти не мог.
+- **«Это абсолютный http(s)-адрес?» — одно правило на сервис ЕСА**
+  (`esa/app/return_target.py::is_absolute_http_url`). Вопрос задавался четырьмя
+  копиями (три в `return_target.py`, одна в `oidc/branding.py`) — копия копии без
+  сканера, то есть правка в одной половине не доезжала до другой. Теперь правило
+  живёт в `return_target.py`, потребители берут его оттуда, а сканер копий
+  (`esa/tests/test_absolute_url_rule_copies.py`) ищет его по всему дереву
+  `esa/app` — промт КАРМАНА #1389.
+- **Адрес документа — одно правило (`web/src/fields/slug.ts::slugField`).** Поле
+  «Slug» — адрес новости, рубрики и статической страницы; нормализация одна
+  (кириллица, пробелы, регистр, пунктуация выбрасывается). ⚠️ Пригодность
+  значения определяется **по результату нормализации**, а не по длине исходной
+  строки: иначе ручной slug из одних пунктуационных символов («!!!», «---»)
+  нормализовался в пустую строку, и документ сохранялся **без адреса** — то
+  есть новость была опубликована, но недостижима (карточка ленты вела на
+  `/news/`), а у рубрики (slug обязательный и уникальный) это давало отказ
+  сохранения или 500 на уникальном индексе. Теперь непригодное ручное
+  значение → берётся заголовок (то самое «заполняется автоматически из
+  заголовка»), и пригодность проверяет сканер/проверки
+  (`web/src/fields/slug.test.ts`) — промт КАРМАНА #1389.
 - **Контент → сайт.** ВК (через шлюз Сарафана) → `scripts/vk-fetch.mjs` →
   ручной отбор редактором → `scripts/vk-import.mjs` → `POST /api/ingest/posts`.
   Ключ доставки доказывает «я шлюз», отдельный ключ публикации даёт право
