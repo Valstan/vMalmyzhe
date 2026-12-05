@@ -34,6 +34,32 @@ export const postPath = (slug?: string | null): string =>
 export const sectionPath = (slug?: string | null): string =>
   `/news/section/${encodeURIComponent(slug ?? '')}`
 
+/**
+ * Адрес страницы пагинации ленты — путь от корня.
+ *
+ * Часть адресного правила ленты (промт КАРМАНА #1311). Раньше адрес
+ * страницы пагинации собирался руками в трёх местах — в карточках ленты
+ * (`_views/NewsView.tsx`), в каноническом адресе самой страницы
+ * (`news/page/[n]/page.tsx`) и в каноническом адресе страницы рубрики
+ * (`news/section/[slug]/page/[n]/page.tsx`). Копии разошлись бы так же, как
+ * разошлись адреса новости и рубрики (#1282, #1295): правка в одной копии не
+ * доезжала до другой — то есть канонический адрес страницы мог объявить один
+ * адрес, а карточка ленты — вести на другой.
+ *
+ * @param page номер страницы (от второго — первая страница идёт отдельным
+ *   адресом, `lib/pageNumber.ts::parseFeedPageNumber`)
+ */
+export const feedPagePath = (page: number): string => `/news/page/${page}`
+
+/**
+ * Адрес страницы пагинации рубрики — путь от корня.
+ *
+ * @param slug slug рубрики (кодируется тем же правилом, что и `sectionPath`)
+ * @param page номер страницы
+ */
+export const sectionFeedPagePath = (slug: string | null | undefined, page: number): string =>
+  `${sectionPath(slug)}/page/${page}`
+
 /** Адрес статической страницы — путь от корня. */
 export const pagePath = (slug?: string | null): string =>
   `/pages/${encodeURIComponent(slug ?? '')}`

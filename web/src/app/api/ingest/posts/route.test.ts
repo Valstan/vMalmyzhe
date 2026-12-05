@@ -214,6 +214,25 @@ describe('POST /api/ingest/posts', () => {
     expect(create).not.toHaveBeenCalled()
   })
 
+  it('тело доставки — не объект: 400, а не падение маршрута', async () => {
+    // Причина (промт КАРМАНА #1311). `request.json()` на теле «null»
+    // возвращает null — это валидный JSON, — и разбор тела не падал. Падало
+    // чтение поля: `body.vkPostId` на null бросает TypeError, и маршрут
+    // отвечал 500 на необработанный край. То есть битая доставка выглядела
+    // как «сервер сломался», а не как «не то тело».
+    for (const body of ['null', '[]', '"текст"', '42']) {
+      const res = await POST(
+        new Request('https://portal.example/api/ingest/posts', {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', 'x-gateway-key': 'delivery-key' },
+          body,
+        }),
+      )
+      expect(res.status).toBe(400)
+    }
+    expect(create).not.toHaveBeenCalled()
+  })
+
   it('ссылка на оригинал не с http-схемой — 400, а не ссылка в href на сайте', async () => {
     // Значение sourceUrl уходит в href карточки новости и в JSON-LD.
     const res = await deliver({ ...validPost, sourceUrl: 'javascript:alert(1)' })

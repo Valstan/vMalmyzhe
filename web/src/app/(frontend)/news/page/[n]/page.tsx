@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 
 import { parseFeedPageNumber } from '../../../../../lib/pageNumber'
+import { feedPagePath } from '../../../../../lib/postPaths'
 import { requireFeedPageNumber } from '../../_feedPage'
 import { NewsView } from '../../../_views/NewsView'
 
@@ -35,6 +36,8 @@ export async function generateMetadata({ params }: Args): Promise<Metadata> {
     title: `Новости — страница ${page}`,
     description: `Новости Малмыжа и Малмыжского района — страница ${page}.`,
     // Свой адрес: без него страница объявляла канонической главную (31.10).
-    alternates: { canonical: `/news/page/${page}` },
+    // Адрес — из общего правила (`lib/postPaths.ts`), а не руками: раньше он
+    // был написан строкой здесь и ещё в двух местах (промт КАРМАНА #1311).
+    alternates: { canonical: feedPagePath(page) },
   }
 }

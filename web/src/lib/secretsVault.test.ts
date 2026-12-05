@@ -203,6 +203,45 @@ describe('ensureSecret — отказы и повторы', () => {
     expect(r.reason).toBe('not-in-room')
   })
 
+  it('пробельное значение из комнаты — «не задано»: это не секрет, а отказ', async () => {
+    // Причина (промт КАРМАНА #1311). Правило «значение задано?» спрашивалось
+    // здесь своими словами («значение есть» — `!value`), а канон проекта
+    // (`lib/envValue.ts::isEnvValueSet`) — пустое или ПРОБЕЛЬНОЕ значение «не
+    // задано». То есть копия правила разошлась с каноном: комната, отдавшая
+    // «секрет» из одних пробелов, считалась выдавшей секрет.
+    //
+    // Что из этого следует на живом портале. «Успех» снимает кулдаун
+    // (`lastAttemptAt.delete`), то есть следующий запрос снова идёт в комнату
+    // — без пауз между попытками, — а секрет в окружении пробельный, то есть
+    // по канону его как нет (`getEsaConfig` его не увидит). Итог: вход выключен,
+    // а до-тяг ходит в комнату на КАЖДЫЙ запрос к `/api/auth/*` — то есть
+    // «вход не настроен» выглядел как «вход сломан», и комната получала
+    // запрос за запросом.
+    const env = base()
+    const fetchImpl = vi.fn(async (_url: string) => okResponse({ [NAME]: '   ' }))
+    const r = await ensureSecret(NAME, { env, fetchImpl: fetchImpl as unknown as typeof fetch })
+
+    expect(r.ok).toBe(false)
+    expect(r.reason).toBe('not-in-room')
+    expect(env[NAME]).toBeUndefined()
+  })
+
+  it('пробельное значение из комнаты — кулдаун НЕ снимается: в комнату не ходим заново', async () => {
+    // Продолжение предыдущего. Пока до-тяг выглядел успехом, он снимал
+    // кулдаун, и комната опрашивалась на каждый запрос. Теперь «секрета нет» —
+    // это отказ, а отказ кулдаун не снимает: в окне повторно не идём.
+    const env = base()
+    const fetchImpl = vi.fn(async (_url: string) => okResponse({ [NAME]: '   ' }))
+    const f = fetchImpl as unknown as typeof fetch
+
+    await ensureSecret(NAME, { env, fetchImpl: f })
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+
+    const second = await ensureSecret(NAME, { env, fetchImpl: f })
+    expect(second.reason).toBe('cooldown')
+    expect(fetchImpl).toHaveBeenCalledTimes(1)
+  })
+
   it('кулдаун 5 минут: второй заход в окне в комнату не идёт, после окна идёт', async () => {
     const fetchImpl = vi.fn(async () => okResponse({}))
     const f = fetchImpl as unknown as typeof fetch

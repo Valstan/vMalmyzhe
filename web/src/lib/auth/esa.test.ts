@@ -1,6 +1,9 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
-import { buildRedirectUri, getEsaConfig, normalizeUrl } from './esa'
+import { buildRedirectUri, ESA_ISSUER_DEFAULT, esaIssuerUrl, getEsaConfig, normalizeUrl } from './esa'
 
 // Строка, зарегистрированная у Сарафана и отправленная ему письмом
 // (mailbox/to-brain/2026-09-02-esa-redirect-uri-exact-string.md). Меняется
@@ -197,5 +200,82 @@ describe('getEsaConfig — отказ называет свой факт', () =>
     const config = await freshConfig()
     expect(config()).toBeNull()
     expect(errors).toHaveLength(0)
+  })
+})
+
+// ── Адрес ЕСА — одно место на портал (промт КАРМАНА #1311) ──────────────────
+//
+// Причина. Правило «какой адрес у ЕСА» живёт в `lib/securityHeaders.mjs`
+// (`ESA_ISSUER_DEFAULT` — один экземпляр на конфиг и CSP), а в рантайме его
+// читает `getEsaConfig` (значение из окружения `ESA_ISSUER_URL`, иначе
+// запасное). Копия правила была ещё и на странице каталога услуг
+// (`app/(frontend)/services/page.tsx`): адрес был ВПИСАН строкой.
+//
+// Что из этого следует. Страница каталога услуг — единственное место на
+// портале, где человек видит адрес ЕСА живьём (ссылка «список услуг открыт по
+// адресу…»), и оно не шло за настройкой: стоило оператору задать
+// `ESA_ISSUER_URL`, как кнопка входа и CSP поехали на новый адрес, а эта
+// ссылка — на прежний. И наоборот: адрес в окружении меняется, а страница —
+// нет. То есть ровно тот дефект, который правило и закрывало.
+describe('esaIssuerUrl — адрес ЕСА', () => {
+  const saved = { ...process.env }
+
+  afterEach(() => {
+    process.env = { ...saved }
+  })
+
+  it('без настройки — запасной адрес из правила', () => {
+    delete process.env.ESA_ISSUER_URL
+    expect(esaIssuerUrl()).toBe(ESA_ISSUER_DEFAULT)
+  })
+
+  it('адрес из окружения — канонический вид (punycode, без хвостового слэша)', () => {
+    process.env.ESA_ISSUER_URL = 'https://вход.вмалмыже.рф/'
+    expect(esaIssuerUrl()).toBe('https://xn--b1ae3a1a.xn--80adkdyec4j.xn--p1ai')
+  })
+
+  it('пробельное значение — «не задано»: берётся запасной адрес', () => {
+    process.env.ESA_ISSUER_URL = '   '
+    expect(esaIssuerUrl()).toBe(ESA_ISSUER_DEFAULT)
+  })
+
+  it('непригодный адрес — null: вызывающий решает сам', () => {
+    process.env.ESA_ISSUER_URL = 'javascript:alert(1)'
+    expect(esaIssuerUrl()).toBeNull()
+  })
+
+  it('адрес написан руками ещё где-то — нельзя', () => {
+    // Сканер копий. Признак копии — файл, где адрес ЕСА вписан строкой.
+    // Каноническое место — `lib/securityHeaders.mjs` (один экземпляр на
+    // конфиг и CSP); в любом другом файле исходников строки быть не должно.
+    //
+    // Комментарии не в счёт: упоминание адреса в комментарии копией правила
+    // не является.
+    const srcDir = fileURLToPath(new URL('../..', import.meta.url))
+    const walk = (dir: string): string[] => {
+      const found: string[] = []
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith('.')) continue
+        const full = `${dir}${entry.name}`
+        if (entry.isDirectory()) found.push(...walk(`${full}/`))
+        else if (/\.(ts|tsx|mjs)$/.test(entry.name)) found.push(full)
+      }
+      return found
+    }
+    const offenders: string[] = []
+    for (const file of walk(srcDir)) {
+      const rel = file.slice(srcDir.length)
+      if (rel === 'lib/securityHeaders.mjs') continue
+      if (/\.test\.(ts|tsx)$/.test(file)) continue
+      const code = readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => {
+          const trimmed = line.trim()
+          return !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*')
+        })
+        .join('\n')
+      if (code.includes('xn--b1ae3a1a')) offenders.push(rel)
+    }
+    expect(offenders).toEqual([])
   })
 })

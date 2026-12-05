@@ -142,7 +142,18 @@ export async function POST(request: Request): Promise<NextResponse> {
     publish?: boolean
   }
   try {
-    body = await request.json()
+    const parsed: unknown = await request.json()
+    // Тело доставки — ОБЪЕКТ. «null», массив или строка — это не тело
+    // доставки: разбор JSON проходит (всё это валидный JSON), а вот чтение
+    // поля на «null» бросает TypeError.
+    //
+    // Причина (промт КАРМАНА #1311). Прежде такой случай падал мимо всякой
+    // проверки: маршрут отвечал 500 (необработанный край), то есть битая
+    // доставка выглядела как «сервер сломался», а не как «не то тело».
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return NextResponse.json({ error: 'invalid JSON body' }, { status: 400 })
+    }
+    body = parsed as typeof body
   } catch {
     return NextResponse.json({ error: 'invalid JSON body' }, { status: 400 })
   }
