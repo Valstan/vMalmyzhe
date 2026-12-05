@@ -8,7 +8,7 @@ import {
   seal,
 } from '../../../../lib/auth/oidc'
 import { sanitizeNextPath } from '../../../../lib/auth/nextPath'
-import { authEnv, isSecure, setTxCookie } from '../_shared'
+import { authEnv, authNotFound, isSecure, setTxCookie } from '../_shared'
 
 // GET /api/auth/start[?next=/путь] — начало входа через ЕСА: state (CSRF) +
 // nonce (replay) + PKCE-verifier в короткоживущей подписанной httpOnly-cookie,
@@ -17,7 +17,7 @@ export const dynamic = 'force-dynamic'
 
 export const GET = async (req: NextRequest): Promise<Response> => {
   const env = await authEnv(req.nextUrl.origin)
-  if (!env) return new Response('Not Found', { status: 404 })
+  if (!env) return authNotFound()
 
   try {
     const discovery = await getDiscovery(env.cfg)

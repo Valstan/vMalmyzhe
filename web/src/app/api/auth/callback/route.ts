@@ -8,7 +8,14 @@ import {
   verifyIdToken,
 } from '../../../../lib/auth/oidc'
 import { sessionFromClaims } from '../../../../lib/auth/session'
-import { TX_COOKIE, authEnv, clearTxCookie, isSecure, setPortalSessionCookie } from '../_shared'
+import {
+  TX_COOKIE,
+  authEnv,
+  authNotFound,
+  clearTxCookie,
+  isSecure,
+  setPortalSessionCookie,
+} from '../_shared'
 
 // GET /api/auth/callback — возврат из ЕСА: state против подписанной cookie
 // (CSRF), code → токены (PKCE-verifier + client_secret), проверка id_token
@@ -20,7 +27,7 @@ export const dynamic = 'force-dynamic'
 
 export const GET = async (req: NextRequest): Promise<Response> => {
   const env = await authEnv(req.nextUrl.origin)
-  if (!env) return new Response('Not Found', { status: 404 })
+  if (!env) return authNotFound()
 
   const fail = (reason: string): Response => {
     console.error(`[auth/callback] отказ: ${reason}`)
