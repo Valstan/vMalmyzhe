@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
 import { describe, expect, it } from 'vitest'
 
 import { safeHref, safeInternalPath, safeRedirectTarget } from './redirectTarget'
@@ -169,3 +172,88 @@ describe('safeHref — адрес для ссылки на странице', ()
     expect(safeHref('  /news  ')).toBe('/news')
   })
 })
+
+// «Путь от корня сайта» — ОДНО правило на модуль (промт КАРМАНА #1274).
+//
+// Причина. Проверка «это путь от корня ('/…'), а не протокол-относительный
+// адрес ('//host')» была написана ТРИЖДЫ — в `safeInternalPath`,
+// в `safeRedirectTarget` и в `safeHref`. Копия копии: правка в одной копии не
+// доезжала в другую, и копии разошлись — в `safeInternalPath` значение не
+// обрезается и стоит граница длины, в двух других — обрезается и границы
+// длины нет.
+//
+// Поведение НЕ меняется: разница в обрезке и в границе длины — не недосмотр,
+// а назначение правил (гард возврата берёт значение как есть, потому что
+// подпись cookie должна совпасть байт в байт; адрес на странице и цель
+// редиректа приходят из редактуры и обрезаются). Общее у них одно — ответ на
+// вопрос «путь это от корня или нет».
+describe('путь от корня — одно правило', () => {
+  it('протокол-относительный адрес отклоняют все три правила', () => {
+    expect(safeInternalPath('//evil.example')).toBeNull()
+    expect(safeHref('//evil.example')).toBeNull()
+    expect(safeRedirectTarget('//evil.example', BASE)).toBeNull()
+  })
+
+  it('путь от корня принимают все три правила', () => {
+    expect(safeInternalPath('/news')).toBe('/news')
+    expect(safeHref('/news')).toBe('/news')
+    expect(safeRedirectTarget('/news', BASE)).toBe(`${BASE}/news`)
+  })
+
+  it('разница правил сохранена: гард возврата не обрезает, адрес на странице обрезает', () => {
+    // Это НЕ разъезд после правки, а разные назначения: гард возврата берёт
+    // значение как есть (подпись транзакционной cookie должна совпасть байт в
+    // байт), а адрес на странице приходит из редактуры и обрезается.
+    expect(safeInternalPath('  /news  ')).toBeNull()
+    expect(safeHref('  /news  ')).toBe('/news')
+    expect(safeRedirectTarget('  /news  ', BASE)).toBe(`${BASE}/news`)
+  })
+
+  it('разница правил сохранена: граница длины есть только у гарда возврата', () => {
+    const long = `/${'a'.repeat(600)}`
+    expect(safeInternalPath(long)).toBeNull()
+    expect(safeHref(long)).toBe(long)
+  })
+
+  it('своя копия проверки в другом файле портала не заводится', () => {
+    expect(copiesOfRootRelativeCheck()).toEqual([])
+  })
+})
+
+// Сканер копий. Признак копии — строка исходника, где проверяют
+// протокол-относительный адрес: `startsWith('//')`. Правило живёт в
+// `lib/redirectTarget.ts` — оно исключено.
+const srcDir = fileURLToPath(new URL('..', import.meta.url))
+
+const collectSources = (dir: string): string[] => {
+  const out: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = `${dir}/${entry.name}`
+    if (entry.isDirectory()) {
+      out.push(...collectSources(full))
+      continue
+    }
+    if (!entry.name.endsWith('.ts') && !entry.name.endsWith('.tsx')) continue
+    if (entry.name.endsWith('.test.ts') || entry.name.endsWith('.test.tsx')) continue
+    out.push(full)
+  }
+  return out
+}
+
+const relative = (file: string): string =>
+  file.slice(srcDir.length).replace(/\\/g, '/').replace(/^\//, '')
+
+const copiesOfRootRelativeCheck = (): string[] => {
+  const offenders: string[] = []
+  for (const file of collectSources(srcDir)) {
+    const rel = relative(file)
+    if (rel === 'lib/redirectTarget.ts') continue
+    const text = readFileSync(file, 'utf8')
+    for (const line of text.split('\n')) {
+      if (!line.includes("startsWith('//')")) continue
+      offenders.push(rel)
+      break
+    }
+  }
+  return offenders
+}

@@ -44,6 +44,31 @@ const isUnsafeValue = (value: string): boolean =>
   CONTROL_CHARS.test(value) || value.includes('\\')
 
 /**
+ * Путь от корня сайта ('/x…') — или нет.
+ *
+ * ОДНО правило на модуль (промт КАРМАНА #1274). Проверка «это путь от корня, а
+ * не протокол-относительный адрес» была написана ТРИЖДЫ — в `safeInternalPath`,
+ * в `safeRedirectTarget` и в `safeHref`: копия копии, и правило разъезжалось
+ * (в `safeInternalPath` значение не обрезается и стоит граница длины, в двух
+ * других — обрезается и границы длины нет). Правка в одной копии не доезжала
+ * в другую — ровно тот дефект, который проект закрывает для адресов ленты
+ * (#875), постраничного сбора (#911) и чтения баннеров (#963).
+ *
+ * Помощник отвечает ТОЛЬКО на свой вопрос. Остальные условия правил (обрезка
+ * по краям, граница длины, допустимые схемы) остаются у каждого правила
+ * своими — они разные не по недосмотру, а по назначению: гард возврата берёт
+ * значение как есть (подпись cookie должна совпасть байт в байт), а адрес на
+ * странице и цель редиректа приходят из редактуры и обрезаются.
+ *
+ * ⚠️ «//…» — протокол-относительный адрес: браузер уводит человека с сайта на
+ * чужой дом (тот же класс, что open-redirect из промта КАРМАНА #378).
+ *
+ * @param value значение из внешнего источника
+ */
+const isRootRelativePath = (value: string): boolean =>
+  value.startsWith('/') && !value.startsWith('//')
+
+/**
  * Внутренний абсолютный путь портала ('/x…') — или null.
  *
  * Пускаем только путь от корня: не протокол-относительный ('//host'), без
@@ -55,7 +80,7 @@ const isUnsafeValue = (value: string): boolean =>
 export const safeInternalPath = (raw: string | null | undefined): string | null => {
   if (typeof raw !== 'string') return null
   if (raw.length < 2 || raw.length > 512) return null
-  if (!raw.startsWith('/') || raw.startsWith('//')) return null
+  if (!isRootRelativePath(raw)) return null
   if (isUnsafeValue(raw)) return null
   return raw
 }
@@ -87,8 +112,7 @@ export const safeRedirectTarget = (
   if (isUnsafeValue(value)) return null
 
   // Путь от корня сайта: '/pages/reklama'.
-  if (value.startsWith('/')) {
-    if (value.startsWith('//')) return null
+  if (isRootRelativePath(value)) {
     try {
       return new URL(value, baseUrl).toString()
     } catch {
@@ -151,10 +175,7 @@ export const safeHref = (raw: string | null | undefined): string | null => {
   if (isUnsafeValue(value)) return null
   // Путь от корня сайта: '/pages/reklama'. '//…' — протокол-относительный
   // адрес (уход на чужой дом), а не путь.
-  if (value.startsWith('/')) {
-    if (value.startsWith('//')) return null
-    return value
-  }
+  if (isRootRelativePath(value)) return value
   // Полный адрес: схема должна быть из списка допустимых.
   try {
     const url = new URL(value)

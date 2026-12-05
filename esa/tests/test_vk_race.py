@@ -97,6 +97,94 @@ async def test_parallel_vk_login_taking_the_address_gives_account_without_email(
     assert user.email is None
 
 
+async def test_parallel_login_taking_the_address_does_not_break_backfill(
+    session, monkeypatch
+):
+    """Адрес заняли параллельно — вход продолжается, адрес не дозаполняется.
+
+    Причина (промт КАРМАНА #1274). ``_backfill_email`` ПРОВЕРЯЕТ занятость
+    адреса и ЗАПИСЫВАЕТ его — это две разные операции, и между ними есть окно.
+    Параллельный вход другого человека занимает адрес в этом окне, и запись
+    падает на уникальном индексе (``uq_radar_users_email_lower``).
+
+    ``IntegrityError`` никто не ловил: маршрут ``/auth/vk/callback`` ловит
+    только ``VkUpstreamError``/``VkAccountDisabled`` — то есть гонка давала
+    **500** на публичном входе: человек, который только что правильно вошёл
+    через ВК, получал «сервер сломался» вместо сессии.
+
+    Ровно тот же класс, что закрыт в промте КАРМАНА #911 для ветки «создать
+    аккаунт» и в промте КАРМАНА #554 для регистрации: уникальный индекс не
+    должен отдавать 500. Вход важнее claim'а — аккаунт остаётся, адрес не
+    дозаполняется, след — в журнале.
+    """
+    row = await _add_vk_user(session, vk_user_id=555)
+    # Адрес занял параллельный вход другого человека.
+    await _add_vk_user(session, vk_user_id=666, email="taken@example.com")
+
+    original = vk_upstream.find_user_by_email
+    calls = {"n": 0}
+
+    async def _racy_lookup(s, email, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # «Окно гонки»: проверка занятости ещё ничего не видит.
+            return None
+        return await original(s, email, **kwargs)
+
+    monkeypatch.setattr(vk_upstream, "find_user_by_email", _racy_lookup)
+
+    user = await vk_upstream.find_or_create_user(
+        session, {"user_id": 555, "email": "taken@example.com"}
+    )
+
+    assert user.id == row.id
+    assert user.email is None
+
+
+async def test_parallel_login_binding_the_address_does_not_break_login(session, monkeypatch):
+    """Параллельный вход занял vk_user_id — вход продолжается, а не 500.
+
+    Причина (промт КАРМАНА #1274). Тот же класс в ВТОРОЙ ветке того же
+    сценария: привязка аккаунта к ВК-идентичности по подтверждённому адресу.
+    Проверка «у этого аккаунта ещё нет vk_user_id» и запись — две разные
+    операции; параллельный вход того же человека (двойной клик, две вкладки)
+    занимает ``vk_user_id`` в этом окне, и запись падает на уникальном индексе
+    ``uq_radar_users_vk_user_id``.
+
+    ``IntegrityError`` и здесь никто не ловил — маршрут ловит только
+    ``VkUpstreamError``/``VkAccountDisabled``, то есть гонка давала **500** на
+    публичном входе. Ветка «создать аккаунт» тот же класс закрывает (промт
+    КАРМАНА #911) — то есть правило было применено к половине сценария.
+
+    Разбор — как в ветке «создать аккаунт»: спрашиваем у базы, кто теперь
+    владеет этим ``vk_user_id``, и отдаём ЕГО аккаунт — это тот же человек,
+    вход продолжается.
+    """
+    # Аккаунт с подтверждённым адресом, к ВК ещё не привязан.
+    await _add_vk_user(session, email="link@example.com", email_verified=True)
+    # Параллельный вход уже занял этот vk_user_id.
+    winner = await _add_vk_user(session, vk_user_id=4242)
+    winner_id = winner.id
+
+    original = vk_upstream._find_by_vk_user_id
+    calls = {"n": 0}
+
+    async def _racy_lookup(s, vk_id):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            # «Окно гонки»: аккаунта ещё «нет», а ряд уже создан параллельно.
+            return None
+        return await original(s, vk_id)
+
+    monkeypatch.setattr(vk_upstream, "_find_by_vk_user_id", _racy_lookup)
+
+    user = await vk_upstream.find_or_create_user(
+        session, {"user_id": 4242, "email": "link@example.com"}
+    )
+
+    assert user.id == winner_id
+
+
 async def test_ordinary_vk_login_still_creates_an_account(session):
     """Обычный первый вход по ВК — новый аккаунт (поведение не изменилось)."""
     user = await vk_upstream.find_or_create_user(
@@ -106,6 +194,35 @@ async def test_ordinary_vk_login_still_creates_an_account(session):
     assert user.email == "new@example.com"
     assert user.email_verified is True
     assert user.display_name == "Иван"
+
+
+async def test_ordinary_vk_login_still_backfills_a_free_address(session):
+    """Адрес свободен — он дозаполняется, как и прежде (поведение не изменилось)."""
+    row = await _add_vk_user(session, vk_user_id=777)
+    row_id = row.id
+
+    user = await vk_upstream.find_or_create_user(
+        session, {"user_id": 777, "email": "free@example.com"}
+    )
+
+    assert user.id == row_id
+    assert user.email == "free@example.com"
+    assert user.email_verified is True
+
+
+async def test_ordinary_vk_login_still_links_by_verified_email(session):
+    """Аккаунт с подтверждённым адресом — привязывается к ВК, как и прежде."""
+    by_email = await _add_vk_user(
+        session, email="owner@example.com", email_verified=True, display_name="Иван"
+    )
+    by_email_id = by_email.id
+
+    user = await vk_upstream.find_or_create_user(
+        session, {"user_id": 31337, "email": "owner@example.com"}
+    )
+
+    assert user.id == by_email_id
+    assert user.vk_user_id == 31337
 
 
 async def test_ordinary_vk_login_of_known_user_returns_that_account(session):
