@@ -35,7 +35,7 @@ from urllib.parse import quote, urlencode
 from fastapi import APIRouter, Form, Header, HTTPException, Request, Response
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from ..auth import issue_reauth_marker, read_reauth_marker
+from ..auth import delete_esa_cookie, issue_reauth_marker, read_reauth_marker
 from ..clock import from_timestamp
 from ..config import esa_disabled
 from ..db import session_scope
@@ -327,18 +327,28 @@ def set_state_cookie(resp: Response, blob: str) -> None:
 
 
 def clear_state_cookie(resp: Response) -> None:
-    """Гасить cookie состояния ВК-входа — тем же набором атрибутов."""
+    """Гасить cookie состояния ВК-входа — тем же набором атрибутов.
+
+    Причина (промт КАРМАНА #1218, второй проход). Гашение вызывалось только на
+    успешном пути. На отказе (ВК отказал в доступе, state не сошёлся, не пришёл
+    code/device_id, ВК недоступен, аккаунт отключён) подписанный blob —
+    state + PKCE-verifier + next — оставался в браузере все 10 минут своего
+    срока: транзакция, которая уже закончилась, продолжала жить.
+
+    Тот же класс, что закрыт в промте КАРМАНА #1218 (второй проход) для флага
+    ``Secure``: правило «гашение cookie состояния ВК-входа — тем же набором
+    атрибутов, что и установка» было подготовлено, но на путях отказа гашение
+    просто не запрашивалось.
+
+    ⚠️ Само гашение — общий помощник (``app/auth.py::delete_esa_cookie``):
+    прежде вызов ``delete_cookie(…)`` был написан руками здесь и в
+    ``routes/auth.py`` (для сессионной cookie), то есть правило «гашение cookie
+    ЕСА» жило в двух местах, а сканер копий этого не видел — он смотрел только
+    на признак «атрибуты берутся из места» (промт КАРМАНА #1361).
+    """
     from ..oidc import vk_upstream
 
-    attrs = vk_upstream.oauth_state_cookie_attrs()
-    resp.delete_cookie(
-        attrs["name"],
-        path=attrs["path"],
-        domain=attrs["domain"],
-        secure=attrs["secure"],
-        httponly=attrs["http_only"],
-        samesite=attrs["same_site"],
-    )
+    delete_esa_cookie(resp, vk_upstream.oauth_state_cookie_attrs())
 
 
 @router.get("/auth/vk/login")

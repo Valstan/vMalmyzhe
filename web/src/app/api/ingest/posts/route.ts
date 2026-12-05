@@ -4,11 +4,13 @@ import config from '../../../../payload.config'
 import {
   asText,
   buildPostData,
+  capIncomingList,
   contentMediaIds,
   fetchImage,
   findDuplicateByTitle,
   imageExtensionFor,
   isHttpUrl,
+  MAX_IMAGES,
   normalizeVideos,
   planMediaDelivery,
   postMediaIds,
@@ -65,7 +67,6 @@ import { gatewayKey, publishKey } from '../../../../lib/ingestKeys'
 
 type IncomingImage = string | { url: string; alt?: string }
 
-const MAX_IMAGES = 10
 const MAX_IMAGE_BYTES = 15 * 1024 * 1024
 const FETCH_TIMEOUT_MS = 20_000
 
@@ -257,11 +258,16 @@ export async function POST(request: Request): Promise<NextResponse> {
   }
 
   // Медиа перекладываем к себе (не храним ВК-CDN-ссылки как основные).
+  //
+  // Потолок на входящий список — общее правило (`lib/ingest.ts::capIncomingList`),
+  // а не копия здесь (промт КАРМАНА #1361). Прежде срез по `MAX_IMAGES` и строка
+  // «images truncated to 10» были написаны в маршруте, а та же правило для видео
+  // жило в библиотеке: правка в одной копии не доезжала до другой, и копия
+  // картинок не была покрыта ни одной проверкой.
   const imagesGiven = Array.isArray(body.images)
-  const images = imagesGiven ? (body.images as IncomingImage[]).slice(0, MAX_IMAGES) : []
-  if (imagesGiven && body.images!.length > MAX_IMAGES) {
-    warnings.push(`images truncated to ${MAX_IMAGES}`)
-  }
+  const images = imagesGiven
+    ? capIncomingList(body.images as IncomingImage[], MAX_IMAGES, 'images', warnings)
+    : []
   const mediaIds: number[] = []
   for (const [index, image] of images.entries()) {
     const url = typeof image === 'string' ? image : image?.url

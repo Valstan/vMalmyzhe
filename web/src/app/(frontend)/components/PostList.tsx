@@ -2,17 +2,20 @@
 import Link from 'next/link'
 import React from 'react'
 
-import { formatPostDate, postVisibleDate } from '../../../lib/format'
 import type { PostListItem, SectionDoc, MediaDoc } from '../../../lib/portal'
 import { postPath, sectionPath } from '../../../lib/postPaths'
+import { PostMeta } from './PostMeta'
 
 // Карточки ленты (M1): миниатюра-обложка, рубрика-ссылка, дата.
 // feedExtras — баннеры зоны «в ленте», вставляются после каждого 5-го поста.
+//
+// ⚠️ Строка метаданных (дата · рубрика) — не здесь, а в components/PostMeta.tsx:
+// она одинакова в карточке ленты и на странице новости, и две копии правила
+// разъезжались бы (промт КАРМАНА #1361).
 
 const FEED_BANNER_EVERY = 5
 
 function PostCard({ post, heading = 'h3' }: { post: PostListItem; heading?: 'h2' | 'h3' }) {
-  const section = typeof post.section === 'object' && post.section ? (post.section as SectionDoc) : null
   const cover = typeof post.cover === 'object' && post.cover ? (post.cover as MediaDoc) : null
   const thumb = cover?.sizes?.card?.url || cover?.url || null
   const H = heading
@@ -34,21 +37,7 @@ function PostCard({ post, heading = 'h3' }: { post: PostListItem; heading?: 'h2'
             {post.title || 'Без заголовка'}
           </Link>
         </H>
-        <p className="post-list__meta">
-          {formatPostDate(postVisibleDate(post))}
-          {section?.slug ? (
-            <>
-              {' · '}
-              <Link href={sectionPath(section.slug)}>
-                {section.title}
-              </Link>
-            </>
-          ) : post.category ? (
-            ` · ${post.category}`
-          ) : (
-            ''
-          )}
-        </p>
+        <PostMeta post={post} />
       </div>
     </li>
   )

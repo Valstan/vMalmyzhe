@@ -1,7 +1,6 @@
 /* eslint-disable @next/next/no-img-element */
 import type { Metadata } from 'next'
 import Image from 'next/image'
-import Link from 'next/link'
 import config from '@payload-config'
 import { getPayload } from 'payload'
 import { notFound } from 'next/navigation'
@@ -13,10 +12,11 @@ import { SITE_NAME, SITE_URL } from '../../../lib/site'
 import { decodeSlugParam } from '../../../lib/slugParam'
 import { degraded, withRetry } from '../../../lib/withRetry'
 import { hasInlineMedia } from '../../../lib/ingest'
-import { postPath, postUrl, sectionPath } from '../../../lib/postPaths'
+import { postPath, postUrl } from '../../../lib/postPaths'
 import { RichText } from '../../../lib/RichText'
 import { PostGallery } from '../components/PostGallery'
-import { formatPostDate, postVisibleDate } from '../../../lib/format'
+import { PostMeta } from '../components/PostMeta'
+import { postVisibleDate } from '../../../lib/format'
 import type { MediaDoc, SectionDoc } from '../../../lib/portal'
 
 type PostDoc = {
@@ -152,19 +152,7 @@ export async function PostView({ slug }: { slug: string }) {
         dangerouslySetInnerHTML={{ __html: jsonLdHtml(jsonLd) }}
       />
       <h1>{post.title}</h1>
-      <p className="post-list__meta">
-        {formatPostDate(postVisibleDate(post))}
-        {section?.slug ? (
-          <>
-            {' · '}
-            <Link href={sectionPath(section.slug)}>{section.title}</Link>
-          </>
-        ) : post.category ? (
-          ` · ${post.category}`
-        ) : (
-          ''
-        )}
-      </p>
+      <PostMeta post={post} />
       {cover?.url ? (
         <Image
           className="post-cover"

@@ -368,6 +368,38 @@ describe('POST /api/ingest/posts', () => {
     expect(warning).toContain('the new post keeps the delivered pictures')
   })
 
+  it('входящий список картинок ограничен потолком, лишнее — одной строкой в журнал', async () => {
+    // Причина (промт КАРМАНА #1361). Правило «входящий список ограничен»
+    // было написано дважды: для видео — в библиотеке, для картинок — в маршруте.
+    // Копия картинок не была покрыта ни одной проверкой: предупреждение
+    // «images truncated to 10» не проверял никто, и работа маршрута (сколько
+    // картинок скачано) зависела от размера присланного списка.
+    //
+    // Теперь правило одно (`lib/ingest.ts::capIncomingList`), и оно видно
+    // снаружи: список режется ДО скачивания, лишнее — одной строкой в журнал.
+    const fetched: string[] = []
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        fetched.push(String(url))
+        return new Response(Buffer.from([1, 2, 3]), {
+          headers: { 'content-type': 'image/jpeg' },
+        })
+      }),
+    )
+
+    const res = await deliver({
+      ...validPost,
+      images: Array.from({ length: 12 }, (_, i) => `https://cdn.test/${i}.jpg`),
+    })
+    expect(res.status).toBe(201)
+
+    const json = await res.json()
+    expect(json.warnings.join()).toContain('images truncated to 10')
+    // Скачаны только первые десять: лишние до прогона не доходят вовсе.
+    expect(fetched).toHaveLength(10)
+  })
+
   it('источник прямо сказал «без картинок» — обложка и галерея снимаются', async () => {    // Раньше обложка и галерея снимались «undefined» — а для Payload это «поле
     // не передано», то есть прежнее значение. Ссылка оставалась на файлы,
     // которые освобождались, — картинка исчезала с чужого места молча (FK).

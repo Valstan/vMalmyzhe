@@ -23,6 +23,7 @@ from ..accounts import (
     register_user,
 )
 from ..auth import (
+    delete_esa_cookie,
     session_cookie,
     session_cookie_attrs,
 )
@@ -78,18 +79,14 @@ def delete_session_cookie(response: Response) -> None:
     оставлял живую сессию — а кука зонная (``.вмалмыже.рф``), то есть выход
     не работал по всей зоне.
 
-    Решение: атрибуты куки описаны в ОДНОМ месте (``app/auth.py``::
-    ``session_cookie_attrs``) — и установка, и гашение берут их оттуда.
+    Решение: набор атрибутов cookie описан в ОДНОМ месте (``app/auth.py``::
+    ``session_cookie_attrs``), а само гашение — в одном месте
+    (``app/auth.py::delete_esa_cookie``). Прежде вызов ``delete_cookie(…)`` был
+    написан руками в двух файлах (здесь и в ``routes/oidc.py`` — для cookie
+    состояния ВК-входа), и сканер копий этого не видел: он смотрел только на
+    признак «атрибуты берутся из места» (промт КАРМАНА #1361).
     """
-    attrs = session_cookie_attrs()
-    response.delete_cookie(
-        attrs["name"],
-        path=attrs["path"],
-        domain=attrs["domain"],
-        secure=attrs["secure"],
-        httponly=attrs["http_only"],
-        samesite=attrs["same_site"],
-    )
+    delete_esa_cookie(response, session_cookie_attrs())
 
 
 @router.post("/login")
