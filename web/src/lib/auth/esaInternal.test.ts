@@ -1,9 +1,13 @@
+import { readFileSync, readdirSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import {
   esaInternalUrl,
   esaLogin,
   esaMe,
+  esaPublicUrl,
   esaRegister,
   esaServices,
   esaSessionCookieName,
@@ -36,6 +40,54 @@ describe('конфигурация внутреннего API', () => {
     expect(esaInternalUrl()).toBeNull()
     const res = await esaLogin('ivan', 'password123')
     expect(res).toEqual({ ok: false, status: 0, code: 'unavailable' })
+  })
+
+  it('оба адреса ЕСА читаются ОДНИМ правилом', () => {
+    // Причина (промт КАРМАНА #1338). Правило «адрес сервиса из окружения»
+    // было написано ДВАЖДЫ, символ в символ одно и то же: `esaInternalUrl`
+    // (внутренний API) и `esaPublicUrl` (публичный адрес для ВК-входа).
+    // Копия копии: правка в одной не доезжала до другой.
+    for (const value of ['', '   ', 'http://127.0.0.1:8010', 'http://127.0.0.1:8010/']) {
+      vi.stubEnv('ESA_INTERNAL_URL', value)
+      vi.stubEnv('ESA_PUBLIC_URL', value)
+      expect(esaInternalUrl(), value).toBe(esaPublicUrl())
+    }
+  })
+
+  it('адрес ЕСА из окружения читается ОДНИМ правилом — а не копией', () => {
+    // Сканер копий (промт КАРМАНА #1338). Признак копии — прямое чтение
+    // адреса ЕСА из окружения через `envValueOr`: это и есть правило
+    // «адрес сервиса из окружения», написанное своими словами (плюс срез
+    // хвостового слэша). Каноническое место — `lib/auth/esaInternal.ts`.
+    //
+    // Комментарии не в счёт: упоминание адреса в комментарии копией правила
+    // не является.
+    const srcDir = fileURLToPath(new URL('../..', import.meta.url))
+    const walk = (dir: string): string[] => {
+      const found: string[] = []
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith('.')) continue
+        const full = `${dir}${entry.name}`
+        if (entry.isDirectory()) found.push(...walk(`${full}/`))
+        else if (/\.(ts|tsx|mjs)$/.test(entry.name)) found.push(full)
+      }
+      return found
+    }
+    const offenders: string[] = []
+    for (const file of walk(srcDir)) {
+      const rel = file.slice(srcDir.length)
+      if (rel === 'lib/auth/esaInternal.ts') continue
+      if (/\.test\.(ts|tsx)$/.test(file)) continue
+      const code = readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => {
+          const trimmed = line.trim()
+          return !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*')
+        })
+        .join('\n')
+      if (/envValueOr\(\s*process\.env\.ESA_[A-Z_]*URL/.test(code)) offenders.push(rel)
+    }
+    expect(offenders).toEqual([])
   })
 
   it('имя cookie сессии ЕСА задаётся env, по умолчанию — setka_session', () => {

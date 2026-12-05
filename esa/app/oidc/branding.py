@@ -18,6 +18,7 @@ import logging
 from typing import Any, Dict, Optional
 from urllib.parse import parse_qs, urlsplit
 
+from ..external import external_text
 from ..hostnames import ascii_host
 
 logger = logging.getLogger(__name__)
@@ -60,8 +61,11 @@ def _client_id_from_next(next_url: Optional[str]) -> Optional[str]:
 def _brand_text(value: Any) -> str:
     """Значение брендинга — строка.
 
-    Правило — то же, что у внешних значений ВК (``app/oidc/vk_upstream.py::
-    _external_text``): строка — по краям обрезанная, не строка — пусто.
+    Правило — то же, что у внешних значений ВК: строка — по краям обрезанная,
+    не строка — пусто. Само правило живёт в одном месте на сервис
+    (``app/external.py::external_text``, промт КАРМАНА #1338): прежде оно было
+    написано здесь копией, а в ``app/oidc/vk_upstream.py`` — второй копией,
+    символ в символ одно и то же, — и правка в одной не доезжала до другой.
 
     Причина (промт КАРМАНА #1282). Брендинг лежит в JSON-колонке
     ``oauth_clients.branding``, то есть приходит ИЗВНЕ, и значения брались как
@@ -72,7 +76,7 @@ def _brand_text(value: Any) -> str:
     означал 500 на странице входа, а не «картинка не показалась». Второе
     следствие того же: ``"icon": null`` печатал в значке слово «None».
     """
-    return value.strip() if isinstance(value, str) else ""
+    return external_text(value)
 
 
 def _brand_from_client(client) -> Dict[str, str]:

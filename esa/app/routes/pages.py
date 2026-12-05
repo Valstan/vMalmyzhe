@@ -22,7 +22,7 @@ from ..config import get_default_landing, get_invite_code, get_static_version
 from ..login_errors import vk_login_error_text
 from ..oidc.branding import resolve_brand
 from ..oidc.vk_upstream import vk_login_available
-from ..return_target import safe_next
+from ..return_target import login_return_target
 from ..services_catalog import get_services
 
 logger = logging.getLogger(__name__)
@@ -53,13 +53,12 @@ def build_condition_cards() -> list:
 async def login_page(request: Request):
     """Страница входа ЕСА."""
     raw_next = request.query_params.get("next")
-    # Валидация next на сервере (клиентский JS ей только пользуется): свои
-    # относительные пути и абсолютные URL в зоне сессионной куки (единый вход).
-    # Чужое/битое → None (safe_next вернул дефолт, а не сам вход).
-    resolved_next = None
-    if raw_next:
-        candidate = safe_next(raw_next)
-        resolved_next = candidate if candidate == raw_next else None
+    # Правило «куда возвращать после входа» — ОДНО место на сервис
+    # (``app/return_target.py::login_return_target``, промт КАРМАНА #1338).
+    # Значение проверяется сервером (клиентский JS ему только подчиняется):
+    # чужой/битый адрес сюда не попадает, а относительный путь без OIDC-редиректа
+    # отбрасывается — на сервисе входа таких адресов нет.
+    resolved_next = login_return_target(raw_next)
 
     brand = await resolve_brand(raw_next, request.headers.get("host"))
     # Отказ входа по ВК приезжает КОДОМ (esa/app/login_errors.py) — текст даёт

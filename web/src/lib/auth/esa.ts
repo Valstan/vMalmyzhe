@@ -8,7 +8,10 @@
 // Этот файл — только конфиг и redirect_uri: строка, которую код отдаёт байт в
 // байт, сверяется Сарафаном тремя посимвольными сравнениями без нормализации
 // (письмо brain 25.08). Сам поток (start/callback/сессия) — следующим PR.
-import { ESA_ISSUER_DEFAULT as ESA_ISSUER_DEFAULT_SRC } from '../securityHeaders.mjs'
+import {
+  ESA_ISSUER_DEFAULT as ESA_ISSUER_DEFAULT_SRC,
+  esaIssuerUrl as esaIssuerUrlRule,
+} from '../securityHeaders.mjs'
 import { normalizeUrl as normalizeUrlSrc } from '../address.mjs'
 import { envValueOr, isEnvValueSet } from '../envValue'
 import { configuredServerUrl } from '../site'
@@ -123,8 +126,15 @@ export const buildRedirectUri = (serverUrl: string): string | null =>
 // Значение читается по общему правилу портала (`lib/envValue.ts`): пустое или
 // ПРОБЕЛЬНОЕ — «не задано» (берётся запасной адрес), а значение, которое не
 // разбирается как http(s)-адрес, — «непригодно» (null: вызывающий решает сам).
-export const esaIssuerUrl = (): string | null =>
-  normalizeUrl(envValueOr(process.env.ESA_ISSUER_URL, ESA_ISSUER_DEFAULT))
+//
+// ⚠️ Само ВЫЧИСЛЕНИЕ адреса — одно место на портал
+// (`lib/securityHeaders.mjs::esaIssuerUrl`, промт КАРМАНА #1338). Раньше
+// выражение «значение из окружения → канонический адрес ЕСА» было написано
+// дважды — здесь и в сборке (CSP `form-action`), — и копии разошлись в одном
+// случае (значение задано, но не разбирается как адрес): рантайм отвечал
+// «не настроено», сборка молча брала запасной адрес. Теперь обе половины
+// берут адрес из одного места, а различие ответов названо явно.
+export const esaIssuerUrl = (): string | null => esaIssuerUrlRule()
 
 // ЕСА сконфигурирован = есть секрет. Иначе null: кнопка не рендерится, маршруты
 // /api/auth/* отвечают 404, портал живёт без входа (graceful-degrade, MUST

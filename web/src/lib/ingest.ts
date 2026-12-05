@@ -189,17 +189,40 @@ export const buildContent = (
 export type IncomingVideo = string | { url: string; title?: string }
 
 // Видео приходят ссылками на плеер ВК — нормализуем и отбрасываем мусор.
+//
+// ⚠️ Потолок на ВХОДЯЩИЙ список — ОДНО правило на портал (промт КАРМАНА #1338).
+//
+// Причина. Правило «входящий список ограничен» доезжало до картинок (маршрут
+// доставки режет список ДО скачивания: `slice(0, MAX_IMAGES)`), а до видео —
+// нет: список разбирался ЦЕЛИКОМ, и каждая отброшенная запись писалась в
+// журнал доставки отдельной строкой.
+//
+// Что из этого следовало. На публичной границе доставки работа и тело ответа
+// зависели от размера присланного списка видео: список из тысячи записей —
+// это тысяча итераций и тысяча строк в `warnings` (то есть в теле ответа),
+// тогда как список картинок той же доставки был ограничен потолком до
+// обработки. Ровно тот класс, что проект закрывает для рубрик, баннеров и
+// постраничного сбора: «выборка берётся целиком» не значит «обрабатывай
+// сколько прислали».
+//
+// Решение. Из доставки берём не больше MAX_VIDEOS записей, лишние — одной
+// строкой в журнал (ровно как у картинок: `images truncated to 10`), и
+// разбираются только взятые. Потолок на ПРИНЯТЫЕ видео (MAX_VIDEOS) и потолок
+// на ВХОДЯЩИЙ список — одна и та же величина: список режется ДО разбора, а
+// принять больше, чем взяли, нельзя.
 export const normalizeVideos = (
   raw: unknown,
   warnings: string[],
 ): { url: string; title?: string }[] => {
   if (!Array.isArray(raw)) return []
   const videos: { url: string; title?: string }[] = []
-  for (const [index, item] of (raw as IncomingVideo[]).entries()) {
-    if (videos.length >= MAX_VIDEOS) {
-      warnings.push(`videos truncated to ${MAX_VIDEOS}`)
-      break
-    }
+  // Список из доставки режется ДО разбора записей: работа и журнал доставки
+  // не зависят от размера присланного списка.
+  const entries = (raw as IncomingVideo[]).slice(0, MAX_VIDEOS)
+  if (raw.length > MAX_VIDEOS) {
+    warnings.push(`videos truncated to ${MAX_VIDEOS}`)
+  }
+  for (const [index, item] of entries.entries()) {
     const url = typeof item === 'string' ? item : item?.url
     if (!url || typeof url !== 'string' || !isHttpUrl(url)) {
       warnings.push(`video ${index}: invalid url`)
