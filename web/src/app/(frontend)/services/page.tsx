@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 
 import { esaServices } from '../../../lib/auth/esaInternal'
+import { ESA_ISSUER_DEFAULT, esaIssuerUrl } from '../../../lib/auth/esa'
 import { safeHref } from '../../../lib/redirectTarget'
 
 // Каталог сервисов экосистемы Малмыжа — на портале.
@@ -25,6 +26,28 @@ import { safeHref } from '../../../lib/redirectTarget'
 // строка (иначе «мой сервис не открывается» — загадка без следа; тот же
 // принцип, что в `lib/siteNav.ts` и `lib/withRetry.ts::degraded`).
 export const dynamic = 'force-dynamic'
+
+// Адрес ЕСА, где живёт каталог услуг, — по правилу портала, а не руками.
+//
+// Причина (промт КАРМАНА #1311). Адрес был ВПИСАН строкой — копия правила
+// «какой адрес у ЕСА», которое живёт в `lib/securityHeaders.mjs`
+// (`ESA_ISSUER_DEFAULT`) и читается в рантайме через
+// `lib/auth/esa.ts::esaIssuerUrl` (значение из окружения `ESA_ISSUER_URL`,
+// иначе запасное).
+//
+// Что из этого следует. Эта ссылка — единственное место на портале, где
+// человек видит адрес ЕСА живьём, и оно не шло за настройкой: стоило
+// оператору задать `ESA_ISSUER_URL`, как кнопка входа и CSP поехали на новый
+// адрес, а ссылка «список услуг открыт по адресу…» — на прежний. И наоборот:
+// адрес в окружении меняется, а страница — нет.
+//
+// Значение — как в `getEsaConfig`: непригодный адрес из окружения (null)
+// откатывается на запасной адрес из правила, то есть ссылка на странице всегда
+// есть и всегда указывает на живой адрес ЕСА.
+//
+// Читается при отрисовке (а не один раз при загрузке модуля): адрес — из
+// окружения, а окружение на проде читается в рантайме.
+const esaCatalogBase = (): string => esaIssuerUrl() ?? ESA_ISSUER_DEFAULT
 
 export const metadata: Metadata = {
   title: 'Сервисы Малмыжа',
@@ -112,7 +135,7 @@ export default async function ServicesPage() {
         <p className="muted">
           {result.ok ? 'Каталог сервисов пока пуст.' : 'Каталог сервисов сейчас недоступен.'}{' '}
           Список также открыт по адресу{' '}
-          <a href="https://xn--b1ae3a1a.xn--80adkdyec4j.xn--p1ai/services">вход.вмалмыже.рф</a>.
+          <a href={`${esaCatalogBase()}/services`}>вход.вмалмыже.рф</a>.
         </p>
       )}
     </section>

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 // Адрес карточки каталога услуг — ИЗВНЕ (по сети, из другого сервиса), и он
@@ -111,5 +111,42 @@ describe('каталог услуг: правда о своём состояни
       warn.mockRestore()
       error.mockRestore()
     }
+  })
+})
+
+// Адрес ЕСА на странице каталога — по правилу, а не руками (промт КАРМАНА #1311).
+//
+// Причина. Адрес был ВПИСАН строкой — копия правила «какой адрес у ЕСА», которое
+// живёт в `lib/securityHeaders.mjs` (`ESA_ISSUER_DEFAULT`) и читается в рантайме
+// через `lib/auth/esa.ts::esaIssuerUrl` (значение из окружения `ESA_ISSUER_URL`,
+// иначе запасное). То есть страница не шла за настройкой: стоило оператору
+// задать другой адрес, как кнопка входа и CSP поехали на новый, а ссылка «список
+// услуг открыт по адресу…» — на прежний.
+describe('каталог услуг: адрес ЕСА — из правила', () => {
+  beforeEach(() => {
+    esaServices.mockReset()
+    vi.unstubAllEnvs()
+  })
+
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('ссылка ведёт на адрес из окружения, а не на вписанный строкой', async () => {
+    vi.stubEnv('ESA_ISSUER_URL', 'https://login.example')
+    esaServices.mockResolvedValue({ ok: false, status: 500, code: 'unavailable' })
+
+    const html = await render()
+
+    expect(html).toContain('href="https://login.example/services"')
+  })
+
+  it('без настройки — запасной адрес из правила', async () => {
+    vi.stubEnv('ESA_ISSUER_URL', undefined)
+    esaServices.mockResolvedValue({ ok: false, status: 500, code: 'unavailable' })
+
+    const html = await render()
+
+    expect(html).toContain('href="https://xn--b1ae3a1a.xn--80adkdyec4j.xn--p1ai/services"')
   })
 })

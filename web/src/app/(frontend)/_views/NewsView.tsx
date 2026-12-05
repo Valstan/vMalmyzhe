@@ -2,7 +2,7 @@ import { notFound } from 'next/navigation'
 
 import { findPosts, getSectionBySlug, getSections, POSTS_PER_PAGE } from '../../../lib/portal'
 import { decodeSlugParam } from '../../../lib/slugParam'
-import { sectionPath } from '../../../lib/postPaths'
+import { feedPagePath, sectionFeedPagePath, sectionPath } from '../../../lib/postPaths'
 import { getFeedBanners } from '../components/BannerSlot'
 import { Pagination, PostList, SectionChips } from '../components/PostList'
 
@@ -56,7 +56,17 @@ export async function NewsView({
       <Pagination
         page={page}
         totalPages={totalPages}
-        makeHref={(n) => (n === 1 ? base : `${base}/page/${n}`)}
+        // Адрес страницы пагинации — из общего правила (`lib/postPaths.ts`):
+        // раньше он собирался руками здесь и ещё в двух маршрутах, то есть
+        // копия копии могла разъехаться с каноническим адресом страницы
+        // (промт КАРМАНА #1311).
+        makeHref={(n) =>
+          n === 1
+            ? base
+            : section
+              ? sectionFeedPagePath(section.slug, n)
+              : feedPagePath(n)
+        }
       />
     </section>
   )

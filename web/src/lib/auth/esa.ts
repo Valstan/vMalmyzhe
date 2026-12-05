@@ -105,6 +105,27 @@ const configBroken = (reason: string): null => {
 export const buildRedirectUri = (serverUrl: string): string | null =>
   normalizeUrl(serverUrl.replace(/\/$/, '') + ESA_CALLBACK_PATH)
 
+// ── Правило «какой адрес у ЕСА» — ОДНО место на портал ──────────────────────
+//
+// Причина (промт КАРМАНА #1311). Правило жило внутри `getEsaConfig` (значение
+// из окружения `ESA_ISSUER_URL`, иначе запасной адрес из
+// `lib/securityHeaders.mjs`), а копия правила была ещё и на странице каталога
+// услуг (`app/(frontend)/services/page.tsx`): адрес ЕСА был ВПИСАН строкой.
+//
+// Что из этого следует. Страница каталога — единственное место на портале,
+// где человек видит адрес ЕСА живьём (ссылка «список услуг открыт по адресу…»),
+// и оно не шло за настройкой: стоило оператору задать `ESA_ISSUER_URL`, как
+// кнопка входа и CSP поехали на новый адрес, а эта ссылка — на прежний. И
+// наоборот: адрес в окружении меняется, а страница — нет. То есть ровно тот
+// дефект, который правило и закрывало: «правка в одной копии — не правка, а
+// расхождение».
+//
+// Значение читается по общему правилу портала (`lib/envValue.ts`): пустое или
+// ПРОБЕЛЬНОЕ — «не задано» (берётся запасной адрес), а значение, которое не
+// разбирается как http(s)-адрес, — «непригодно» (null: вызывающий решает сам).
+export const esaIssuerUrl = (): string | null =>
+  normalizeUrl(envValueOr(process.env.ESA_ISSUER_URL, ESA_ISSUER_DEFAULT))
+
 // ЕСА сконфигурирован = есть секрет. Иначе null: кнопка не рендерится, маршруты
 // /api/auth/* отвечают 404, портал живёт без входа (graceful-degrade, MUST
 // контракта). Читаем env на каждый вызов: прод — runtime standalone, не build-time.
@@ -129,8 +150,9 @@ export const getEsaConfig = (): EsaConfig | null => {
   //   * `ESA_ISSUER_URL` и `ESA_REDIRECT_URI` из одних пробелов давали разбор
   //     пустого адреса — и вход ВЫКЛЮЧАЛСЯ молча («ЕСА не настроена»), вместо
   //     того чтобы взять значение по умолчанию.
-  const issuerRaw = process.env.ESA_ISSUER_URL
-  const issuer = normalizeUrl(envValueOr(issuerRaw, ESA_ISSUER_DEFAULT))
+  // Issuer — по общему правилу «какой адрес у ЕСА» (`esaIssuerUrl` выше):
+  // значение из окружения, иначе запасной адрес из `lib/securityHeaders.mjs`.
+  const issuer = esaIssuerUrl()
   if (!issuer) {
     return configBroken('ESA_ISSUER_URL не разбирается как http(s)-адрес')
   }

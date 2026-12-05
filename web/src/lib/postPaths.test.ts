@@ -3,7 +3,15 @@ import { fileURLToPath } from 'node:url'
 
 import { describe, expect, it } from 'vitest'
 
-import { pageUrl, postPath, postUrl, sectionPath, sectionUrl } from './postPaths'
+import {
+  feedPagePath,
+  pageUrl,
+  postPath,
+  postUrl,
+  sectionFeedPagePath,
+  sectionPath,
+  sectionUrl,
+} from './postPaths'
 
 // Адрес новости и адрес рубрики — ОДНО место на портал (промт КАРМАНА #1282).
 //
@@ -64,6 +72,20 @@ describe('адрес новости и рубрики — одно место', 
     expect(sectionUrl('b')).toMatch(/^https?:\/\/.+\/news\/section\/b$/)
   })
 
+  it('адрес страницы пагинации — как прежде', () => {
+    // Причина (промт КАРМАНА #1311). Адрес страницы пагинации собирался руками
+    // в трёх местах (карточки ленты, канонический адрес страницы ленты,
+    // канонический адрес страницы рубрики) — копия копии, которая разъехалась
+    // бы с правилом ровно так же, как адреса новости и рубрики (#1282).
+    expect(feedPagePath(2)).toBe('/news/page/2')
+    expect(feedPagePath(17)).toBe('/news/page/17')
+    expect(sectionFeedPagePath('novosti', 3)).toBe('/news/section/novosti/page/3')
+    // Кириллический slug — тем же кодированием, что и адрес рубрики.
+    expect(sectionFeedPagePath('жилой дом', 2)).toBe(
+      '/news/section/%D0%B6%D0%B8%D0%BB%D0%BE%D0%B9%20%D0%B4%D0%BE%D0%BC/page/2',
+    )
+  })
+
   it('правило не переписано руками ещё где-то', () => {
     // Сканер копий. Признак копии — файл, где адрес новости, рубрики или
     // статической страницы собирается ВРУЧНУЮ. Живое правило живёт в
@@ -101,7 +123,14 @@ describe('адрес новости и рубрики — одно место', 
       // — не адрес страницы, а маска для сброса кэша: его не считаем.
       const literals = code.match(/['"`]\/(news\/section|pages)\/[^'"`]*['"`]/g) ?? []
       const hardcoded = literals.some((literal) => !literal.includes('['))
-      if (built || hardcoded) offenders.push(rel)
+      // Адрес страницы пагинации, собранный руками (промт КАРМАНА #1311):
+      // '/page/' рядом с адресом ленты. Маска маршрута ('/news/page/[n]') —
+      // не адрес, а шаблон для сброса кэша: его не считаем (как '/pages/[slug]'
+      // выше).
+      const handWrittenPage = code
+        .split('\n')
+        .some((line) => line.includes('/page/') && !line.includes('['))
+      if (built || hardcoded || handWrittenPage) offenders.push(rel)
     }
     expect(offenders).toEqual([])
   })
