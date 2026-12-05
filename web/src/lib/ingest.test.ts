@@ -7,12 +7,14 @@ import {
   asText,
   buildContent,
   buildPostData,
+  capIncomingList,
   contentMediaIds,
   fetchImage,
   findDuplicateByTitle,
   hasInlineMedia,
   imageExtensionFor,
   isHttpUrl,
+  MAX_VIDEOS,
   normalizeTitle,
   normalizeVideos,
   planMediaDelivery,
@@ -731,5 +733,83 @@ describe('hasInlineMedia — картинки в тексте поста', () =>
       if (/function hasInlineMedia\b/.test(text)) offenders.push(rel)
     }
     expect(offenders).toEqual([])
+  })
+})
+
+// Правило «входящий список ограничен» — ОДНО место на портал
+// (промт КАРМАНА #1361).
+//
+// Причина. Правило было написано ДВАЖДЫ: для видео — здесь
+// (`normalizeVideos`, потолок `MAX_VIDEOS`), для картинок — в маршруте доставки
+// (`app/api/ingest/posts/route.ts`, потолок `MAX_IMAGES`).
+//
+// Копия копии: правка в одной не доезжала до другой. Правило закрывали для
+// видео (промт КАРМАНА #1338) — и там же выяснилось, что список надо резать ДО
+// разбора, иначе работа и журнал доставки зависят от размера присланного
+// списка. Картинки к тому времени остались в маршруте — то есть тот же класс
+// («правка в одной копии — не правка, а расхождение») ждал своего захода.
+//
+// Что от этого было: копия картинок жила В МАРШРУТЕ, а не в библиотеке, то
+// есть (1) не была покрыта ни одной проверкой — предупреждение «images
+// truncated to 10» не проверял никто; (2) не защищалась сканером копий: до
+// этого захода сканера на «входящий список ограничен» просто не было, и
+// вторая копия не могла быть замечена.
+describe('входящий список ограничен — одно правило на портал', () => {
+  // Комментарии — не код: упоминание правила в прозе копией не считается.
+  const stripComments = (text: string): string =>
+    text
+      .replace(/\/\*[\s\S]*?\*\//g, '')
+      .replace(/(^|[^:])\/\/.*$/gm, '$1')
+
+  it('потолок применяется и предупреждение пишется в одном месте', () => {
+    // Признак копии — свой срез списка по потолку (`slice(0, MAX_…`) или своя
+    // строка предупреждения («truncated to»). Сканер — на всё дерево `web/src`,
+    // чтобы копия, переименованная иначе, тоже не проскочила.
+    const offenders: string[] = []
+    for (const file of walk(srcDir)) {
+      const rel = file.slice(srcDir.length)
+      if (rel === 'lib/ingest.ts') continue
+      if (file.endsWith('.test.ts') || file.endsWith('.test.tsx')) continue
+      const text = stripComments(readFileSync(file, 'utf8'))
+      if (/slice\(0,\s*MAX_/.test(text)) offenders.push(`${rel} (срез по потолку)`)
+      if (/truncated to/.test(text)) offenders.push(`${rel} (строка предупреждения)`)
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('список режется ДО разбора, лишнее — одной строкой в журнал', () => {
+    // Поведение прежнее (промт КАРМАНА #1338): работа и журнал доставки не
+    // зависят от размера присланного списка.
+    const warnings: string[] = []
+    const list = Array.from({ length: 12 }, (_, i) => i)
+
+    const capped = capIncomingList(list, 10, 'images', warnings)
+
+    expect(capped).toEqual([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+    expect(warnings).toEqual(['images truncated to 10'])
+  })
+
+  it('список короче потолка — без предупреждения', () => {
+    const warnings: string[] = []
+    expect(capIncomingList([1, 2], 10, 'images', warnings)).toEqual([1, 2])
+    expect(warnings).toEqual([])
+  })
+
+  it('список ровно в потолок — без предупреждения', () => {
+    const warnings: string[] = []
+    expect(capIncomingList([1, 2, 3], 3, 'videos', warnings)).toEqual([1, 2, 3])
+    expect(warnings).toEqual([])
+  })
+
+  it('видео режутся тем же правилом, что и картинки', () => {
+    // Потолок на видео и на картинки — одна величина по смыслу (список
+    // ограничен), и одна реализация.
+    const warnings: string[] = []
+    const videos = normalizeVideos(
+      Array.from({ length: 9 }, (_, i) => `https://vk.com/video-1_${i}`),
+      warnings,
+    )
+    expect(videos).toHaveLength(MAX_VIDEOS)
+    expect(warnings).toEqual([`videos truncated to ${MAX_VIDEOS}`])
   })
 })

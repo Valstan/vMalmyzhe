@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import re
 import time
 from pathlib import Path
 
@@ -134,18 +135,25 @@ def test_session_user_rule_is_written_once():
 # одна из копий забыла бы про домен — и кука гасилась бы не на том домене,
 # то есть сессия ЕСА жила бы после «Выйти».
 #
-# Теперь правило живёт в ``app/routes/auth.py::delete_session_cookie``, а оба
-# потребителя берут его оттуда.
+# ⚠️ Признак копии менялся дважды, и это — его история.
 #
-# ⚠️ Признак копии поменялся (промт КАРМАНА #1218, второй проход). Прежде
-# сканер искал «гашение куки по имени сессии» — то есть прямую копию правила.
-# Теперь гашение берёт атрибуты из общего описания cookie
-# (``app/auth.py::session_cookie_attrs``), и копия выглядела бы иначе:
-# гашение сессионной cookie собранное руками. Поэтому сканер смотрит на другое
-# — на правило «гашение сессионной cookie берёт атрибуты из места» (а набор
-# атрибутов любой cookie — в ``tests/test_cookie_attrs.py``).
-COOKIE_DELETE_MARKER = "delete_cookie("
-SESSION_ATTRS_MARKER = "session_cookie_attrs()"
+# 1. Прежде сканер искал «гашение куки по имени сессии» — то есть прямую копию
+#    правила (промт КАРМАНА #1198).
+# 2. Потом гашение брало атрибуты из общего описания cookie
+#    (``app/auth.py::session_cookie_attrs``), и копия выглядела бы иначе:
+#    гашение сессионной cookie собранное руками (промт КАРМАНА #1218).
+# 3. Теперь САМ вызов ``delete_cookie(…)`` — в одном месте на сервис
+#    (``app/auth.py::delete_esa_cookie``), а сборочная часть правила «гасить
+#    сессионную куку» осталась в ``app/routes/auth.py::delete_session_cookie``
+#    (промт КАРМАНА #1361). То есть сканер смотрит на другое: на правило
+#    «гашение сессионной cookie собирается здесь, а не в другом маршруте».
+#
+# Набор атрибутов любой cookie и САМ вызов ``delete_cookie(…)`` — отдельные
+# сканеры в ``tests/test_cookie_attrs.py``.
+# Признак копии — вызов общего гашения С атрибутами СЕССИОННОЙ cookie. Регулярка,
+# а не подстрока: иначе подошло бы и объявление самого помощника
+# (``app/auth.py``), где «delete_esa_cookie(» встречается в сигнатуре.
+SESSION_DELETE_CALL = re.compile(r"delete_esa_cookie\([^)]*session_cookie_attrs\(\)")
 
 
 def test_session_cookie_delete_rule_is_written_once():
@@ -154,7 +162,6 @@ def test_session_cookie_delete_rule_is_written_once():
     offenders = [
         str(path.relative_to(app_dir.parent)).replace("\\", "/")
         for path in sorted(app_dir.rglob("*.py"))
-        if COOKIE_DELETE_MARKER in path.read_text(encoding="utf-8")
-        and SESSION_ATTRS_MARKER in path.read_text(encoding="utf-8")
+        if SESSION_DELETE_CALL.search(path.read_text(encoding="utf-8"))
     ]
     assert offenders == ["app/routes/auth.py"]

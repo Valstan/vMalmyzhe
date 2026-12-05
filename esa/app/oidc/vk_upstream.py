@@ -40,6 +40,7 @@ from sqlalchemy.exc import IntegrityError
 
 from ..accounts import find_user_by_email
 from ..auth import _secret  # секрет подписи — тот же, что у сессии
+from ..auth import esa_cookie_attrs
 from ..config import get_vk_app_id, get_vk_redirect_uri
 from ..config import get_session_cookie_domain, get_session_cookie_secure
 from ..external import external_text
@@ -84,6 +85,12 @@ def oauth_state_cookie_attrs() -> Dict[str, Any]:
     ``session_cookie_attrs``) и тот же, что портал закрыл в промте КАРМАНА
     #1134 для транзакционной cookie.
 
+    ⚠️ Набор признаков (домен, путь, флаги) — общий кусок
+    (``app/auth.py::esa_cookie_attrs``), то есть правило «в какой зоне живёт
+    cookie ЕСА» одно на весь сервис: раньше эти пять признаков были написаны
+    руками здесь и в сессионной cookie, и смена зоны в одной половине не
+    доезжала до другой (промт КАРМАНА #1361).
+
     Домен — тот же, что у сессионной куки: cookie обязана пережить переезд
     между поддоменами (вход можно начать с сервисного поддомена — кнопка
     «Войти через ВК» относительная, — а callback по устройству единого входа
@@ -92,11 +99,7 @@ def oauth_state_cookie_attrs() -> Dict[str, Any]:
     """
     return {
         "name": OAUTH_STATE_COOKIE,
-        "domain": get_session_cookie_domain(),
-        "path": "/",
-        "secure": get_session_cookie_secure(),
-        "http_only": True,
-        "same_site": "lax",
+        **esa_cookie_attrs(),
         "max_age": OAUTH_STATE_TTL,
     }
 

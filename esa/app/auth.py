@@ -28,6 +28,8 @@ import secrets
 import time
 from typing import Any, Dict, Optional
 
+from starlette.responses import Response
+
 from .b64 import b64d, b64e
 from .config import (
     get_session_cookie_domain,
@@ -183,6 +185,64 @@ def session_fragment(user: Any) -> str:
     return password_fragment(user.password_hash or "")
 
 
+def esa_cookie_attrs() -> Dict[str, Any]:
+    """Набор атрибутов cookie ЕСА — ОДНО место (зона, путь, флаги).
+
+    Почему отдельный общий кусок, а не только два описания целиком. Cookie в
+    сервисе ЕСА две: сессионная (``app/auth.py``) и cookie состояния ВК-входа
+    (``app/oidc/vk_upstream.py``). Имя и срок у них свои — а вот «в какой зоне
+    живёт cookie и какими флагами» одно и то же: тот же домен, тот же путь, тот
+    же ``Secure``, тот же ``HttpOnly``, тот же ``SameSite``.
+
+    Причина (промт КАРМАНА #1361). Эти пять признаков были написаны руками в
+    двух местах — здесь и в ``oauth_state_cookie_attrs``. То есть смена зоны или
+    флага в одной половине не доезжала до другой: cookie сессии и cookie
+    состояния ВК-входа могли оказаться в РАЗНЫХ зонах, а правило «гашение
+    cookie — тем же набором атрибутов, что и установка» (промты КАРМАНА #1218 и
+    #1240) держалось на глазок у каждой из двух копий.
+
+    Теперь общий кусок — здесь, а каждая cookie добавляет своё имя и (если
+    надо) свой срок.
+    """
+    return {
+        "domain": get_session_cookie_domain(),
+        "path": "/",
+        "secure": get_session_cookie_secure(),
+        "http_only": True,
+        "same_site": "lax",
+    }
+
+
+def delete_esa_cookie(response: Response, attrs: Dict[str, Any]) -> None:
+    """Гашение cookie ЕСА — тем же набором атрибутов, что и при установке.
+
+    Почему отдельным помощником, а не вызовом в каждом маршруте. Правило
+    «гашение cookie ЕСА» было написано ДВАЖДЫ: для сессионной cookie
+    (``app/routes/auth.py``) и для cookie состояния ВК-входа
+    (``app/routes/oidc.py``) — копия копии, а правило одно. Сканер прошлого
+    захода смотрел только на признак «атрибуты берутся из места» и обе копии
+    его проходили: в каждом файле слово ``cookie_attrs()`` было — а САМ вызов
+    ``delete_cookie(…)`` писался руками в двух местах.
+
+    Что из этого было: третью cookie ЕСА (или гашение в новом маршруте) легко
+    было написать без флага ``Secure`` — и браузер отверг бы удаление (RFC
+    6265bis §5.6), то есть «Выйти» оставил бы живую сессию. Ровно тот класс,
+    что проект закрывал дважды (#1218 — для сессии, #1240 — для состояния
+    ВК-входа).
+
+    Теперь вызов ``delete_cookie(…)`` в сервисе ровно один — здесь, и сканер
+    (``tests/test_cookie_attrs.py``) это видит.
+    """
+    response.delete_cookie(
+        attrs["name"],
+        path=attrs["path"],
+        domain=attrs["domain"],
+        secure=attrs["secure"],
+        httponly=attrs["http_only"],
+        samesite=attrs["same_site"],
+    )
+
+
 def session_cookie_attrs() -> Dict[str, Any]:
     """Атрибуты сессионной куки ЕСА — ОДНО место (установка И гашение).
 
@@ -208,14 +268,7 @@ def session_cookie_attrs() -> Dict[str, Any]:
     Формат ОТВЕТА внутреннего API — публичный контракт границы портал↔ЕСА,
     поэтому добавленные поля только дописываются, а не переименовываются.
     """
-    return {
-        "name": session_cookie_name(),
-        "domain": get_session_cookie_domain(),
-        "path": "/",
-        "secure": get_session_cookie_secure(),
-        "http_only": True,
-        "same_site": "lax",
-    }
+    return {"name": session_cookie_name(), **esa_cookie_attrs()}
 
 
 def session_cookie(user: Any) -> Dict[str, Any]:

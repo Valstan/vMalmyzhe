@@ -24,6 +24,7 @@ Secure Cookies Alone», то же, что портал закрыл в пром�
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 from app.auth import session_cookie_name
@@ -258,3 +259,84 @@ def test_cookie_delete_takes_attributes_from_the_rule():
         if DELETE_MARKER in code and ATTRS_MARKER not in code:
             offenders.append(str(path.relative_to(app_dir.parent)).replace("\\", "/"))
     assert offenders == [], offenders
+
+
+# ---------------------------------------------------------------------------
+# Сканер копий: и НАБОР атрибутов, и САМО ГАШЕНИЕ — по одному месту
+# ---------------------------------------------------------------------------
+#
+# Причина (промт КАРМАНА #1361). Прежний сканер смотрел только на признак
+# «атрибуты берутся из места» (``cookie_attrs()`` в файле) — и обе копии гашения
+# его проходили: и ``app/routes/auth.py`` (гашение сессионной cookie), и
+# ``app/routes/oidc.py`` (гашение cookie состояния ВК-входа) содержали вызов
+# ``cookie_attrs()`` — то есть атрибуты брались из правила, но САМ вызов
+# ``delete_cookie(…)`` был написан руками в двух местах.
+#
+# То же с набором атрибутов: пять общих признаков (``domain``/``path``/
+# ``secure``/``http_only``/``same_site``) были написаны руками и в
+# ``app/auth.py::session_cookie_attrs``, и в
+# ``app/oidc/vk_upstream.py::oauth_state_cookie_attrs``.
+#
+# Что из этого было: правило «гашение cookie ЕСА — тем же набором атрибутов, что
+# и установка» (промты КАРМАНА #1218 и #1240) применялось в ДВУХ местах, и
+# третье (новый cookie ЕСА) появилось бы без него. А правило «набор атрибутов
+# cookie» — в двух местах: смена зоны/флага в одном не доезжала до другого.
+#
+# Теперь и набор, и гашение — по одному месту (``app/auth.py``), а сканеры ниже
+# видят именно это.
+
+COOKIE_ATTRS_MARKER = '"same_site": "lax"'
+DELETE_CALL_MARKER = ".delete_cookie("
+
+
+def _app_files() -> list[Path]:
+    return sorted((Path(__file__).resolve().parent.parent / "app").rglob("*.py"))
+
+
+def _rel(path: Path) -> str:
+    return str(path.relative_to(Path(__file__).resolve().parent.parent)).replace("\\", "/")
+
+
+def _calls_delete_cookie(path: Path) -> bool:
+    """Есть ли в файле НАСТОЯЩИЙ вызов ``delete_cookie(…)``.
+
+    Разбор по дереву (ast), а не по тексту: упоминание вызова в докстринге —
+    это проза, а не код.
+    """
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr == "delete_cookie":
+            return True
+    return False
+
+
+def _describes_cookie_attrs(path: Path) -> bool:
+    """Описан ли в файле набор атрибутов cookie (словарь с ``same_site``)."""
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Dict):
+            continue
+        for key, value in zip(node.keys, node.values):
+            if (
+                isinstance(key, ast.Constant)
+                and key.value == "same_site"
+                and isinstance(value, ast.Constant)
+                and value.value == "lax"
+            ):
+                return True
+    return False
+
+
+def test_cookie_attribute_set_is_written_in_one_place():
+    """Набор атрибутов cookie ЕСА описан ровно в одном файле сервиса."""
+    offenders = [_rel(path) for path in _app_files() if _describes_cookie_attrs(path)]
+    assert offenders == ["app/auth.py"], offenders
+
+
+def test_cookie_delete_call_is_written_in_one_place():
+    """Само гашение cookie ЕСА — ровно в одном файле сервиса."""
+    offenders = [_rel(path) for path in _app_files() if _calls_delete_cookie(path)]
+    assert offenders == ["app/auth.py"], offenders
