@@ -13,7 +13,7 @@
 // Сброс кэша этих адресов — тоже здесь (`revalidateFeedPaths`): раньше он был
 // написан копией в каждом из двух хуков (промт КАРМАНА #1240).
 
-import { safeRevalidatePath } from '../lib/safeRevalidate'
+import { revalidatePaths, type RevalidateLogger } from './revalidatePaths'
 //
 // Лента живёт по шести адресам: главная (показывает свежие новости), сама
 // лента, страница новости, страницы пагинации ленты, страница рубрики и
@@ -44,9 +44,8 @@ export const FEED_PATHS = [
 // изменилось. Сам список адресов отсюда же, поэтому отстать от правила строка
 // уже не может.
 export const revalidateFeedPaths = (
-  payload: { logger: { info: (message: string) => void } },
+  payload: { logger: RevalidateLogger },
   what: string,
 ): void => {
-  payload.logger.info(`[revalidate] ${what} → ${FEED_PATHS.join(', ')}`)
-  for (const path of FEED_PATHS) safeRevalidatePath(path, 'page')
+  revalidatePaths(payload, what, FEED_PATHS, 'page')
 }

@@ -571,6 +571,35 @@ const readCapped = async (response: Response, maxBytes: number): Promise<Buffer>
   return Buffer.concat(chunks)
 }
 
+// Освобождение тела ответа — ОДНО место (промт КАРМАНА #1282).
+//
+// Причина. Тело, которое не прочитано до конца, держит занятым соединение
+// пула (undici) до сборки мусора: соединение не возвращается в пул. А отказов
+// в доставке много — протухшая ссылка ВК-CDN (самая частая причина, ради
+// которой картинки вообще перекладываются к себе), не-OK ответ, не тот тип
+// файла. И конвейер тянет до десяти картинок за раз.
+//
+// Прежде отказ шёл ДУМЯ путями, и на обоих тело просто оставалось
+// непрочитанным: «не-OK ответ» и «размер по заголовку больше потолка». То
+// есть правило «тело освобождается» не было написано нигде — значит, и не
+// применялось нигде. Ровно тот класс, что проект закрывает для гонок на
+// уникальном индексе («правило применено к половине сценария»).
+//
+// Потолок по размеру при этом не меняется: тело по-прежнему не ЧИТАЕТСЯ
+// (читать его — значит положить в память процесса то, что и обрезать нельзя),
+// но освобождается.
+const releaseBody = (response: Response): void => {
+  try {
+    const body = response.body
+    if (!body) return
+    void body.cancel().catch(() => {
+      // Отмена не удалась — тело всё равно недоступно.
+    })
+  } catch {
+    // Тело недоступно (или уже освобождено) — освобождать нечего.
+  }
+}
+
 // Скачивание картинки с потолком по размеру.
 //
 // Причина: раньше файл целиком читался в память (`arrayBuffer()`), и только
@@ -587,10 +616,14 @@ export const fetchImage = async (
   }: { maxBytes: number; timeoutMs: number; fetchImpl?: FetchLike },
 ): Promise<FetchedImage> => {
   const response = await fetchImpl(url, { signal: AbortSignal.timeout(timeoutMs) })
-  if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  if (!response.ok) {
+    releaseBody(response)
+    throw new Error(`HTTP ${response.status}`)
+  }
   const mime = response.headers.get('content-type')?.split(';')[0]?.trim() || 'image/jpeg'
   const declared = response.headers.get('content-length')
   if (declared && Number(declared) > maxBytes) {
+    releaseBody(response)
     throw new Error(`too large: ${declared} bytes`)
   }
   const data = await readCapped(response, maxBytes)

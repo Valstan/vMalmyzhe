@@ -1,13 +1,16 @@
 import type { CollectionAfterChangeHook, CollectionAfterDeleteHook } from 'payload'
 
 import type { Page } from '../payload-types'
-import { safeRevalidatePath } from '../lib/safeRevalidate'
+import { revalidatePaths, type RevalidateLogger } from './revalidatePaths'
 
 // On-demand ISR для статических страниц (/pages/[slug]). Route-литерал
 // '/pages/[slug]' покрывает все страницы независимо от кодировки slug.
-const revalidatePagePaths = (payload: { logger: { info: (m: string) => void } }) => {
-  payload.logger.info('[revalidate] pages → /pages/[slug]')
-  safeRevalidatePath('/pages/[slug]', 'page')
+//
+// Сброс и строка журнала — общим правилом (`hooks/revalidatePaths.ts`): прежде
+// и то и другое было написано здесь копией, а строка успеха писалась ДО сброса
+// (промт КАРМАНА #1282).
+const revalidatePagePaths = (payload: { logger: RevalidateLogger }) => {
+  revalidatePaths(payload, 'pages', ['/pages/[slug]'], 'page')
 }
 
 export const revalidatePageDoc: CollectionAfterChangeHook<Page> = ({

@@ -3,6 +3,7 @@ import type { MetadataRoute } from 'next'
 import { getPayload } from 'payload'
 
 import { readAllPublished } from '../lib/machineFeeds'
+import { pageUrl, postUrl, sectionUrl } from '../lib/postPaths'
 import { readSections } from '../lib/sections'
 import { SITE_URL } from '../lib/site'
 import config from '../payload.config'
@@ -30,15 +31,15 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
   try {
     const payload = await getPayload({ config })
 
-    for (const [collection, prefix] of [
-      ['pages', '/pages'],
-      ['posts', '/news'],
+    for (const [collection, urlOf] of [
+      ['pages', pageUrl],
+      ['posts', postUrl],
     ] as const) {
       const docs = await readAllPublished<Doc>(payload, collection)
       for (const doc of docs) {
         if (!doc.slug) continue
         entries.push({
-          url: `${SITE_URL}${prefix}/${encodeURIComponent(doc.slug)}`,
+          url: urlOf(doc.slug),
           lastModified: doc.updatedAt ? new Date(doc.updatedAt) : undefined,
           changeFrequency: 'weekly',
         })
@@ -53,7 +54,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     for (const doc of sections) {
       if (!doc.slug) continue
       entries.push({
-        url: `${SITE_URL}/news/section/${encodeURIComponent(doc.slug)}`,
+        url: sectionUrl(doc.slug),
         changeFrequency: 'daily',
         priority: 0.7,
       })

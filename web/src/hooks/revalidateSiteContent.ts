@@ -1,13 +1,16 @@
 import type { GlobalAfterChangeHook } from 'payload'
 
-import { safeRevalidatePath } from '../lib/safeRevalidate'
+import { revalidatePaths } from './revalidatePaths'
 
 // On-demand ISR для глобалов контента сайта.
 // home → главная.
+//
+// Сброс и строка журнала — общим правилом (`hooks/revalidatePaths.ts`): прежде
+// и то и другое было написано здесь копией, а строка успеха писалась ДО сброса
+// (промт КАРМАНА #1282).
 export const revalidateHome: GlobalAfterChangeHook = ({ doc, req: { payload, context } }) => {
   if (!context.disableRevalidate) {
-    payload.logger.info('[revalidate] home → /')
-    safeRevalidatePath('/', 'page')
+    revalidatePaths(payload, 'home', ['/'], 'page')
   }
   return doc
 }
@@ -16,8 +19,7 @@ export const revalidateHome: GlobalAfterChangeHook = ({ doc, req: { payload, con
 // инвалидируем весь поддеревом как layout.
 export const revalidateChrome: GlobalAfterChangeHook = ({ doc, req: { payload, context } }) => {
   if (!context.disableRevalidate) {
-    payload.logger.info('[revalidate] header/footer → / (layout)')
-    safeRevalidatePath('/', 'layout')
+    revalidatePaths(payload, 'header/footer', ['/'], 'layout')
   }
   return doc
 }

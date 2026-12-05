@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation'
 
 import { findPosts, getSectionBySlug, getSections, POSTS_PER_PAGE } from '../../../lib/portal'
 import { decodeSlugParam } from '../../../lib/slugParam'
+import { sectionPath } from '../../../lib/postPaths'
 import { getFeedBanners } from '../components/BannerSlot'
 import { Pagination, PostList, SectionChips } from '../components/PostList'
 
@@ -40,7 +41,7 @@ export async function NewsView({
   // и страница не кэширует «такой страницы нет» там, где её есть.
   if (!failed && page > 1 && docs.length === 0) notFound()
 
-  const base = section ? `/news/section/${encodeURIComponent(section.slug ?? '')}` : '/news'
+  const base = section ? sectionPath(section.slug) : '/news'
 
   return (
     <section>

@@ -3,6 +3,7 @@ import type { Metadata } from 'next'
 import { parseFeedPageNumber } from '../../../../../../../lib/pageNumber'
 import { getSectionMeta } from '../../../../../../../lib/portal'
 import { decodeSlugParam } from '../../../../../../../lib/slugParam'
+import { sectionPath } from '../../../../../../../lib/postPaths'
 import { requireFeedPageNumber } from '../../../../_feedPage'
 import { NewsView } from '../../../../../_views/NewsView'
 
@@ -47,6 +48,6 @@ export async function generateMetadata({ params }: Args): Promise<Metadata> {
     // (в layout canonical намеренно не задан — «каждая страница объявляет
     // свой адрес сама», см. app/(frontend)/layout.tsx). Ровно этот дефект уже
     // чинили для /news/page/N (31.10).
-    alternates: { canonical: `/news/section/${encodeURIComponent(section.slug ?? '')}/page/${page}` },
+    alternates: { canonical: `${sectionPath(section.slug)}/page/${page}` },
   }
 }
