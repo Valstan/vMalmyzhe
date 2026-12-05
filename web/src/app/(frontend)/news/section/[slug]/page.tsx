@@ -2,6 +2,7 @@ import type { Metadata } from 'next'
 
 import { getSectionMeta } from '../../../../../lib/portal'
 import { decodeSlugParam } from '../../../../../lib/slugParam'
+import { sectionPath } from '../../../../../lib/postPaths'
 import { NewsView } from '../../../_views/NewsView'
 
 // Страница рубрики: /news/section/[slug] (M1). Статичный сегмент section
@@ -31,6 +32,6 @@ export async function generateMetadata({ params }: Args): Promise<Metadata> {
     // (замечание Вебмастера 29.09) — подставляем формулу с именем рубрики.
     description:
       section.description || `Новости рубрики «${section.title}» — Малмыж и Малмыжский район.`,
-    alternates: { canonical: `/news/section/${encodeURIComponent(section.slug ?? '')}` },
+    alternates: { canonical: sectionPath(section.slug) },
   }
 }

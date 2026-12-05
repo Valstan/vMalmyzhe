@@ -4,6 +4,7 @@ import { getPayload } from 'payload'
 import { postDateIso, postVisibleDate } from '../../lib/format'
 import { extractText } from '../../lib/lexicalText'
 import { feedUnavailable, readFeedPosts, readFeedSections } from '../../lib/machineFeeds'
+import { postUrl, sectionUrl } from '../../lib/postPaths'
 import { CONTACTS, SITE_DESC, SITE_NAME, SITE_URL } from '../../lib/site'
 
 // /llms.txt — краткая карта сайта для языковых моделей (складывающийся стандарт
@@ -51,7 +52,7 @@ export async function GET(): Promise<Response> {
     lines.push('## Разделы', '')
     for (const s of sections) {
       if (!s.slug) continue
-      lines.push(`- [${s.title ?? s.slug}](${SITE_URL}/news/section/${encodeURIComponent(s.slug)})`)
+      lines.push(`- [${s.title ?? s.slug}](${sectionUrl(s.slug)})`)
     }
     lines.push('')
   }
@@ -69,7 +70,7 @@ export async function GET(): Promise<Response> {
         typeof p.section === 'object' && p.section?.title ? ` · ${p.section.title}` : ''
       const summary = extractText(p.content, SUMMARY_LIMIT)
       lines.push(
-        `- [${p.title ?? p.slug}](${SITE_URL}/news/${encodeURIComponent(p.slug)})` +
+        `- [${p.title ?? p.slug}](${postUrl(p.slug)})` +
           ` — ${date}${section}${summary ? `. ${summary}` : ''}`,
       )
     }

@@ -12,7 +12,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 // пока не истекал `revalidate = 60`.
 
 const { safeRevalidatePath } = vi.hoisted(() => ({
-  safeRevalidatePath: vi.fn(),
+  // Помощник сообщает результат сброса (промт КАРМАНА #1282): true — сброс
+  // прошёл. По умолчанию — «прошёл», чтобы проверка ниже смотрела на набор
+  // адресов, а не на отказ.
+  safeRevalidatePath: vi.fn((_path: string, _type?: 'layout' | 'page') => true),
 }))
 
 vi.mock('../lib/safeRevalidate', () => ({ safeRevalidatePath }))

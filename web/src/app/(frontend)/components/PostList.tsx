@@ -4,6 +4,7 @@ import React from 'react'
 
 import { formatPostDate, postVisibleDate } from '../../../lib/format'
 import type { PostListItem, SectionDoc, MediaDoc } from '../../../lib/portal'
+import { postPath, sectionPath } from '../../../lib/postPaths'
 
 // Карточки ленты (M1): миниатюра-обложка, рубрика-ссылка, дата.
 // feedExtras — баннеры зоны «в ленте», вставляются после каждого 5-го поста.
@@ -20,7 +21,7 @@ function PostCard({ post, heading = 'h3' }: { post: PostListItem; heading?: 'h2'
       {thumb ? (
         <Link
           className="post-card__thumb"
-          href={`/news/${encodeURIComponent(post.slug ?? '')}`}
+          href={postPath(post.slug)}
           tabIndex={-1}
           aria-hidden
         >
@@ -29,7 +30,7 @@ function PostCard({ post, heading = 'h3' }: { post: PostListItem; heading?: 'h2'
       ) : null}
       <div className="post-card__body">
         <H>
-          <Link href={`/news/${encodeURIComponent(post.slug ?? '')}`}>
+          <Link href={postPath(post.slug)}>
             {post.title || 'Без заголовка'}
           </Link>
         </H>
@@ -38,7 +39,7 @@ function PostCard({ post, heading = 'h3' }: { post: PostListItem; heading?: 'h2'
           {section?.slug ? (
             <>
               {' · '}
-              <Link href={`/news/section/${encodeURIComponent(section.slug)}`}>
+              <Link href={sectionPath(section.slug)}>
                 {section.title}
               </Link>
             </>
@@ -98,7 +99,7 @@ export function SectionChips({
           <Link
             key={section.id}
             className={section.slug === activeSlug ? 'is-active' : undefined}
-            href={`/news/section/${encodeURIComponent(section.slug)}`}
+            href={sectionPath(section.slug)}
           >
             {section.title}
           </Link>

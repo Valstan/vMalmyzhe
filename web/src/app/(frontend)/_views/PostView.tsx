@@ -13,6 +13,7 @@ import { SITE_NAME, SITE_URL } from '../../../lib/site'
 import { decodeSlugParam } from '../../../lib/slugParam'
 import { degraded, withRetry } from '../../../lib/withRetry'
 import { hasInlineMedia } from '../../../lib/ingest'
+import { postPath, postUrl, sectionPath } from '../../../lib/postPaths'
 import { RichText } from '../../../lib/RichText'
 import { PostGallery } from '../components/PostGallery'
 import { formatPostDate, postVisibleDate } from '../../../lib/format'
@@ -63,7 +64,7 @@ export async function postMeta(slug: string): Promise<Metadata> {
     if (!post) return {}
     const cover = typeof post.cover === 'object' && post.cover ? (post.cover as MediaDoc) : null
     const description = metaDescription(post.content)
-    const path = `/news/${encodeURIComponent(post.slug ?? '')}`
+    const path = postPath(post.slug)
     return {
       title: post.title || SITE_NAME,
       description,
@@ -134,7 +135,7 @@ export async function PostView({ slug }: { slug: string }) {
     // Кто отвечает за материал — отдельно от того, кто его издал.
     author: { '@type': 'Organization', name: SITE_NAME, url: SITE_URL },
     publisher: { '@type': 'NewsMediaOrganization', name: SITE_NAME, url: SITE_URL },
-    mainEntityOfPage: `${SITE_URL}/news/${encodeURIComponent(post.slug ?? '')}`,
+    mainEntityOfPage: postUrl(post.slug),
     // Атрибуция первоисточника машиночитаемо, а не только текстом на странице.
     ...(sourceUrl ? { isBasedOn: sourceUrl } : {}),
     // Привязка к месту: запрос «что нового в Малмыже» должен находить именно нас.
@@ -156,7 +157,7 @@ export async function PostView({ slug }: { slug: string }) {
         {section?.slug ? (
           <>
             {' · '}
-            <Link href={`/news/section/${encodeURIComponent(section.slug)}`}>{section.title}</Link>
+            <Link href={sectionPath(section.slug)}>{section.title}</Link>
           </>
         ) : post.category ? (
           ` · ${post.category}`

@@ -391,21 +391,35 @@ describe('заголовок из текста — срез по code point’а
 describe('потолок размера картинки — до чтения тела (промт #412)', () => {
   const imageUrl = 'https://cdn.test/a.jpg'
 
-  it('Content-Length больше потолка — тело не читается вовсе', async () => {
-    // Тело-обманка: любое обращение к нему — провал теста. Значит, потолок
+  it('Content-Length больше потолка — тело не читается, но освобождается', async () => {
+    // Тело-обманка: ЧТЕНИЕ содержимого — провал теста. Значит, потолок
     // проверяется ДО чтения: раньше файл целиком ложился в память процесса
     // сайта, и только потом проверялся лимит.
-    let bodyTouched = 0
+    //
+    // И при этом тело ОСВОБОЖДАЕТСЯ (промт КАРМАНА #1282): непрочитанное до
+    // конца тело держит занятым соединение пула до сборки мусора, а отказов в
+    // доставке много (протухшая ссылка ВК-CDN — самая частая причина). То есть
+    // «не читать» и «не освобождать» — разные вещи: первое запрещено, второе
+    // обязательно.
+    let readAttempted = false
+    let cancelled = false
     const fakeResponse = {
       ok: true,
       status: 200,
       headers: new Headers({ 'content-length': '99999999', 'content-type': 'image/jpeg' }),
       get body() {
-        bodyTouched++
-        throw new Error('тело ответа не должно читаться')
+        return {
+          cancel: async () => {
+            cancelled = true
+          },
+          getReader: () => {
+            readAttempted = true
+            throw new Error('тело ответа не должно читаться')
+          },
+        } as unknown as ReadableStream<Uint8Array>
       },
       arrayBuffer: async () => {
-        bodyTouched++
+        readAttempted = true
         throw new Error('тело ответа не должно читаться')
       },
     } as unknown as Response
@@ -414,7 +428,30 @@ describe('потолок размера картинки — до чтения �
     await expect(
       fetchImage(imageUrl, { maxBytes: 1024, timeoutMs: 1000, fetchImpl }),
     ).rejects.toThrow(/too large/)
-    expect(bodyTouched).toBe(0)
+    expect(readAttempted).toBe(false)
+    expect(cancelled).toBe(true)
+  })
+
+  it('ответ не-OK — тело освобождено, а не брошено', async () => {
+    // Тот же класс (промт КАРМАНА #1282): отказ по существу тоже освобождает
+    // тело. Раньше тело просто оставалось непрочитанным — соединение пула
+    // уходило «в никуда» до сборки мусора.
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(16))
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    const fetchImpl = async () =>
+      new Response(stream, { status: 404, headers: { 'content-type': 'image/jpeg' } })
+
+    await expect(
+      fetchImage(imageUrl, { maxBytes: 1024, timeoutMs: 1000, fetchImpl }),
+    ).rejects.toThrow(/HTTP 404/)
+    expect(cancelled).toBe(true)
   })
 
   it('тело без Content-Length больше потолка — обрыв на потоке', async () => {

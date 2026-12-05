@@ -15,7 +15,7 @@
 from __future__ import annotations
 
 import logging
-from typing import Optional
+from typing import Any, Dict, Optional
 from urllib.parse import parse_qs, urlsplit
 
 from ..hostnames import ascii_host
@@ -57,6 +57,42 @@ def _client_id_from_next(next_url: Optional[str]) -> Optional[str]:
         return None
 
 
+def _brand_text(value: Any) -> str:
+    """Значение брендинга — строка.
+
+    Правило — то же, что у внешних значений ВК (``app/oidc/vk_upstream.py::
+    _external_text``): строка — по краям обрезанная, не строка — пусто.
+
+    Причина (промт КАРМАНА #1282). Брендинг лежит в JSON-колонке
+    ``oauth_clients.branding``, то есть приходит ИЗВНЕ, и значения брались как
+    есть. Шаблон страницы входа различает два вида значка
+    (``brand.icon.startswith('http')``) — то есть зовёт метод строки. Не-строка
+    (число, список, объект) давала исключение Jinja, а оно не ловилось нигде:
+    страница входа ПУБЛИЧНАЯ, её видит весь район, то есть «битый брендинг»
+    означал 500 на странице входа, а не «картинка не показалась». Второе
+    следствие того же: ``"icon": null`` печатал в значке слово «None».
+    """
+    return value.strip() if isinstance(value, str) else ""
+
+
+def _brand_from_client(client) -> Dict[str, str]:
+    """Брендинг клиента поверх дефолта — только строки и только известные поля.
+
+    Правило прежнее: брендинг клиента перекрывает дефолтный («Радар» и т.п.).
+    Меняется одно — приведение к строке и запрет чужих полей: мусорное
+    значение не должно подменять заголовок и не должно добавлять полей, которых
+    шаблон не знает.
+    """
+    brand = dict(DEFAULT_BRAND)
+    brand["title"] = client.name
+    raw = client.branding if isinstance(client.branding, dict) else {}
+    for key in DEFAULT_BRAND:
+        text = _brand_text(raw.get(key))
+        if text:
+            brand[key] = text
+    return brand
+
+
 async def resolve_brand(next_url: Optional[str], host: Optional[str]) -> dict:
     """Брендинг страницы входа: OIDC-клиент → поддомен → дефолт."""
     client_id = _client_id_from_next(next_url)
@@ -77,10 +113,7 @@ async def resolve_brand(next_url: Optional[str], host: Optional[str]) -> dict:
                     )
                 ).scalar_one_or_none()
             if client is not None:
-                brand = dict(DEFAULT_BRAND)
-                brand["title"] = client.name
-                brand.update(client.branding or {})
-                return brand
+                return _brand_from_client(client)
         except Exception as e:  # noqa: BLE001 - косметика, не роняем логин
             logger.warning("login branding lookup failed for %r: %s", client_id, e)
 
