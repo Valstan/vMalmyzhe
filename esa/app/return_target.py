@@ -83,6 +83,34 @@ def is_unsafe_value(value: str) -> bool:
     return has_control_chars(value) or has_backslash(value)
 
 
+def is_absolute_http_url(value: Optional[str]) -> bool:
+    """Значение — абсолютный http(s)-адрес? Правило ОДНО на сервис.
+
+    Причина (промт КАРМАНА #1389). Вопрос «это абсолютный http(s)-адрес?» был
+    задан ЧЕТЫРЕ раза, символ в символ одно и то же:
+
+    - ``safe_next`` — какие значения допустимы адресом возврата;
+    - ``login_return_target`` — тот же вопрос для правила «куда ведёт возврат
+      после входа»;
+    - ``absolutize_next`` — тот же вопрос для привязки относительного пути к
+      хосту;
+    - ``app/oidc/branding.py::resolve_brand`` — тот же вопрос для выбора
+      брендинга по хосту абсолютного адреса.
+
+    Копия копия: правка в одной копии не доезжала до другой — ровно тот дефект
+    («правка в одной копии — не правка, а расхождение»), который проект
+    закрывает для правил cookie (#1218, #1240, #1361), для значений извне
+    (#1338) и для адреса возврата (#554, #1149, #1338).
+
+    Поведение прежнее: схема сравнивается как есть (строчными буквами), ничего
+    не нормализуется и не обрезается. Проверка — в сканере копий
+    (``tests/test_absolute_url_rule_copies.py``).
+    """
+    if not value:
+        return False
+    return value.startswith("http://") or value.startswith("https://")
+
+
 def _cookie_domain_suffix() -> Optional[str]:
     """Суффикс, на который выдаётся сессионная кука (``.вмалмыже.рф`` в punycode).
 
@@ -164,7 +192,7 @@ def safe_next(next_url: Optional[str]) -> str:
         return fallback
     if next_url.startswith("/") and not next_url.startswith("//"):
         return next_url
-    if next_url.startswith("http://") or next_url.startswith("https://"):
+    if is_absolute_http_url(next_url):
         try:
             parts = urlsplit(next_url)
         except ValueError:
@@ -219,7 +247,7 @@ def login_return_target(raw_next: Optional[str]) -> Optional[str]:
     # Только то, что прошло общее правило возврата (свой адрес или зона куки).
     if safe_next(raw_next) != raw_next:
         return None
-    if raw_next.startswith("http://") or raw_next.startswith("https://"):
+    if is_absolute_http_url(raw_next):
         return raw_next
     if raw_next.startswith(OIDC_RETURN_PREFIX):
         return raw_next
@@ -246,7 +274,7 @@ def absolutize_next(next_url: Optional[str], origin_host: Optional[str]) -> str:
     адресом чужого дома.
     """
     fallback = get_default_landing()
-    if next_url and (next_url.startswith("http://") or next_url.startswith("https://")):
+    if is_absolute_http_url(next_url):
         return safe_next(next_url)
     path = next_url if (next_url and next_url.startswith("/")) else fallback
     if is_unsafe_value(path) or path.startswith("//"):
@@ -262,6 +290,7 @@ __all__ = [
     "absolutize_next",
     "has_backslash",
     "has_control_chars",
+    "is_absolute_http_url",
     "is_unsafe_value",
     "login_return_target",
     "safe_next",
