@@ -163,6 +163,19 @@ const deliver = async (body: Record<string, unknown>): Promise<Response> =>
     }),
   )
 
+// Поле даты в Payload проверяется САМИМ Payload на записи: значение, которое
+// не берёт `Date.parse`, отвергается («notValidDate»). Подставная база
+// обязана отвечать по тем же правилам (см. начало файла) — иначе отказ поля
+// на границе доставки не виден, и проверка ниже проходит на коде, который
+// роняет доставку.
+const assertPayloadAcceptsDates = (data: { date?: unknown; publishedAt?: unknown }): void => {
+  for (const value of [data?.date, data?.publishedAt]) {
+    if (typeof value === 'string' && value !== '' && Number.isNaN(Date.parse(value))) {
+      throw new Error(`Invalid date: ${value}`)
+    }
+  }
+}
+
 const validPost = {
   vkPostId: '-1_2',
   sourceUrl: 'https://vk.com/wall-1_2',
@@ -176,12 +189,17 @@ describe('POST /api/ingest/posts', () => {
     vi.stubEnv('INGEST_PUBLISH_KEY', 'publish-key')
     db = { posts: [], pages: [], banners: [] }
     setupFind()
-    create.mockImplementation(async ({ collection }: { collection: string }) =>
-      collection === 'media' ? { id: 20 } : { id: 77 },
+    create.mockImplementation(
+      async ({ collection, data }: { collection: string; data?: { date?: unknown } }) => {
+        if (collection === 'media') return { id: 20 }
+        assertPayloadAcceptsDates(data ?? {})
+        return { id: 77 }
+      },
     )
     // Обновление поста меняет документ в базе: `undefined` — «поле не
     // передано» (Payload берёт прежнее значение), `null` — «снять поле».
     update.mockImplementation(async ({ id, data }: { id: number; data: Row }) => {
+      assertPayloadAcceptsDates(data)
       const doc = db.posts.find((p) => p.id === id)
       if (doc) {
         if (data.cover !== undefined) doc.cover = data.cover
@@ -238,6 +256,42 @@ describe('POST /api/ingest/posts', () => {
     const res = await deliver({ ...validPost, sourceUrl: 'javascript:alert(1)' })
     expect(res.status).toBe(400)
     expect(create).not.toHaveBeenCalled()
+  })
+
+  it('непригодная дата — 400 с внятной причиной, а не падение доставки', async () => {
+    // Причина (промт КАРМАНА #1404). Дата новости и дата публикации приходят
+    // от источника (шлюз Сарафана) — то есть ИЗВНЕ — и уходят в поля дат
+    // документа. Проверки на границе не было: дату проверял уже Payload, на
+    // записи, и отказ приходил непойманным исключением — маршрут доставки его
+    // не ловит. То есть публичная граница отвечала 500 («сервер сломался»),
+    // новость терялась (пост не создан), и причина не была видна ни
+    // оператору, ни шлюзу.
+    //
+    // Тот же класс, что закрыт для sourceUrl в этом же маршруте.
+    for (const body of [
+      { ...validPost, date: 'вчера' },
+      { ...validPost, date: '2026-13-45' },
+      { ...validPost, date: '   ' },
+      { ...validPost, publishedAt: 'не дата' },
+    ]) {
+      const res = await deliver(body)
+      expect(res.status).toBe(400)
+      expect(create).not.toHaveBeenCalled()
+    }
+  })
+
+  it('пригодная дата — доставка как прежде: пост создан с этой датой', async () => {
+    const res = await deliver({ ...validPost, date: '2026-12-01T10:00:00.000Z' })
+    expect(res.status).toBe(201)
+    const data = create.mock.calls[0][0].data
+    expect(data.date).toBe('2026-12-01T10:00:00.000Z')
+  })
+
+  it('пустая дата — это «даты нет», а не отказ (прежнее поведение)', async () => {
+    const res = await deliver({ ...validPost, date: '' })
+    expect(res.status).toBe(201)
+    const json = await res.json()
+    expect(json.warnings.join()).toContain('date missing')
   })
 
   it('повторная доставка без даты сохраняет прежние даты поста', async () => {

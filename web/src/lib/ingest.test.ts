@@ -14,6 +14,7 @@ import {
   hasInlineMedia,
   imageExtensionFor,
   isHttpUrl,
+  isParseableDate,
   MAX_VIDEOS,
   normalizeTitle,
   normalizeVideos,
@@ -811,5 +812,34 @@ describe('входящий список ограничен — одно прав
     )
     expect(videos).toHaveLength(MAX_VIDEOS)
     expect(warnings).toEqual([`videos truncated to ${MAX_VIDEOS}`])
+  })
+})
+
+// Правило «дата извне — разбираемая дата» — ОДНО место на портал
+// (промт КАРМАНА #1404).
+describe('isParseableDate', () => {
+  it('пригодная дата — да', () => {
+    for (const value of [
+      '2026-12-01T10:00:00.000Z',
+      '2026-12-01',
+      '2026-12-01T13:00:00+03:00',
+    ]) {
+      expect(isParseableDate(value)).toBe(true)
+    }
+  })
+
+  it('непригодная дата — нет', () => {
+    for (const value of ['вчера', '2026-13-45', '   ', 'позавчера в обед']) {
+      expect(isParseableDate(value)).toBe(false)
+    }
+  })
+
+  it('проверка — тем же выражением, что у поля даты в Payload', () => {
+    // Иначе «пригодная» по нашей проверке дата отвергалась бы полем, а
+    // «непригодная» проходила бы — то есть граница отвечала бы не так, как
+    // сама база.
+    for (const value of ['2026-12-01T10:00:00.000Z', 'вчера', '   ', '2026-13-45']) {
+      expect(isParseableDate(value)).toBe(!Number.isNaN(Date.parse(value)))
+    }
   })
 })

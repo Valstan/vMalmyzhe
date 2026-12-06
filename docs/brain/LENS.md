@@ -55,7 +55,7 @@
 | Хуки | `web/src/hooks/` | `revalidateSiteContent`, `revalidatePost`, `revalidatePageDoc`, `revalidatePortal`, `feedPaths`, `revalidatePaths`, `populatePublishedAt` | ISR-ревалидация и даты |
 | API-маршруты | `web/src/app/api/` | вход (`start`, `callback`, `logout`, `me`, `password`, `vk-return`), `ingest/posts`, `banners/[id]/click` | Наш API (не Payload) |
 | Миграции | `web/src/migrations/` | Снапшоты схемы Payload (`*.ts` + `.sql`) | Схема БД на проде |
-| **ЕСА** | `esa/` | OIDC-провайдер экосистемы: страница входа, каталог сервисов, внутренний API для портала; правило подписи блобов — `esa/app/signed.py`; общее правило входа по логину и паролю — `esa/app/accounts.py::login_user`; правило «куда возвращать после входа» — `esa/app/return_target.py::login_return_target`; правило «значение — абсолютный http(s)-адрес» — `esa/app/return_target.py::is_absolute_http_url`; правило «значение извне → строка» — `esa/app/external.py::external_text`; правило «набор атрибутов cookie ЕСА и её гашение» — `esa/app/auth.py::esa_cookie_attrs` / `::delete_esa_cookie` | Отдельный сервис, свой стек |
+| **ЕСА** | `esa/` | OIDC-провайдер экосистемы: страница входа, каталог сервисов, внутренний API для портала; правило подписи блобов — `esa/app/signed.py`; правило «срок подписанного блоба» — `esa/app/signed.py::seal_signed_with_expiry` / `::open_signed_fresh`; общее правило входа по логину и паролю — `esa/app/accounts.py::login_user`; правило «куда возвращать после входа» — `esa/app/return_target.py::login_return_target`; правило «значение — абсолютный http(s)-адрес» — `esa/app/return_target.py::is_absolute_http_url`; правило «значение извне → строка» — `esa/app/external.py::external_text`; правило «набор атрибутов cookie ЕСА и её гашение» — `esa/app/auth.py::esa_cookie_attrs` / `::delete_esa_cookie` | Отдельный сервис, свой стек |
 | Деплой-обвязка | `deploy/` | systemd-юниты (`vmalmyzhe.service`, `esa.service`), nginx-конфиги (`esa.conf`, `esa-tls.conf`, `setka_maps.conf`, `sarafan-tls.conf`, `sarafan_cache.conf`, `sarafan_cache_snippet.conf`, `sarafan-unavailable.html`), хук certbot | Прод-машина |
 | CI/CD | `.github/workflows/` | `ci.yml` (гейты), `deploy-prod.yml`, `deploy-esa.yml`, `apply-migration.yml`, `audit-deps.yml`, `probe-prod.yml`, `vault-*` (зеркало/паспорт/обмен токена), `grant-*` | GitHub Actions |
 | Скрипты воркфлоу | `.github/scripts/` | `vault-mirror.sh`, `vault-grant.sh`, `vault-prompts-section.sh`, `vault-token-swap.sh` | Работа с комнатой КАРМАНА |
@@ -187,6 +187,25 @@
   значение → берётся заголовок (то самое «заполняется автоматически из
   заголовка»), и пригодность проверяет сканер/проверки
   (`web/src/fields/slug.test.ts`) — промт КАРМАНА #1389.
+- **«Срок подписанного блоба» — одно правило на сервис ЕСА**
+  (`esa/app/signed.py::seal_signed_with_expiry` — запись срока,
+  `::open_signed_fresh` — разбор блоба и проверка срока). Подписанный блоб с
+  полем `exp` носят два носителя (сессионный токен ЕСА и state-blob ВК-входа),
+  и запись срока и его проверка были написаны в каждом своими словами — четыре
+  места символ в символ одно и то же, без сканера копий. Теперь правило живёт
+  в `app/signed.py` (рядом с самим форматом блоба), потребители берут его
+  оттуда, а сканер (`esa/tests/test_signed_expiry_rule_copies.py`) ищет его по
+  всему дереву `esa/app` — промт КАРМАНА #1404. Формат блоба не изменился:
+  токен и state-blob выходят байт-в-байт теми же (проверено тестом).
+- **Дата извне проверяется на границе доставки** (`web/src/lib/ingest.ts::isParseableDate`).
+  Дата новости и дата публикации приходят от шлюза Сарафана, то есть ИЗВНЕ, и
+  уходят в поля дат документа. Проверки на границе не было: дату проверял уже
+  Payload на записи, и отказ приходил **исключением** из `payload.create` — то
+  есть публичная доставка отвечала 500 («сервер сломался»), новость терялась, и
+  причина не была видна ни оператору, ни шлюзу. Теперь дата проверяется на
+  границе тем же выражением, каким проверяет база (`Date.parse`), и непригодная
+  дата — это 400 с внятной причиной, как у `sourceUrl` в этом же маршруте —
+  промт КАРМАНА #1404.
 - **Контент → сайт.** ВК (через шлюз Сарафана) → `scripts/vk-fetch.mjs` →
   ручной отбор редактором → `scripts/vk-import.mjs` → `POST /api/ingest/posts`.
   Ключ доставки доказывает «я шлюз», отдельный ключ публикации даёт право
