@@ -47,8 +47,11 @@ from ..external import external_text
 from ..models import RadarUser
 
 # Подпись блоба — правило ОДНО на сервис (app/signed.py): формат и разбор
-# общие с сессионным токеном (промт КАРМАНА #1260).
-from ..signed import open_signed, seal_signed
+# общие с сессионным токеном (промт КАРМАНА #1260). Срок блоба — тоже оттуда
+# (``seal_signed_with_expiry`` / ``open_signed_fresh``, промт КАРМАНА #1404):
+# прежде запись срока и его проверка были написаны здесь копией, а в
+# ``app/auth.py`` — второй копией, и правка в одной не доезжала до другой.
+from ..signed import open_signed_fresh, seal_signed_with_expiry
 
 # Правило «куда ведёт возврат» живёт в одном месте на сервис —
 # app/return_target.py (промт КАРМАНА #554). Раньше оно было написано здесь,
@@ -135,12 +138,12 @@ def vk_login_available() -> bool:
 def sign_oauth_state(payload: Dict[str, Any], *, _now: Optional[float] = None) -> str:
     """Подписать state-blob (state + code_verifier + next)."""
     now = time.time() if _now is None else _now
-    body = dict(payload)
-    body["exp"] = int(now + OAUTH_STATE_TTL)
     # Подпись блоба — правило ОДНО на сервис (app/signed.py): тот же формат
     # «b64url(json).b64url(hmac)», что и у сессионного токена, значит и
-    # реализация одна (промт КАРМАНА #1260).
-    return seal_signed(body, _secret())
+    # реализация одна (промт КАРМАНА #1260). Срок (10 минут) пишет тоже он —
+    # ``seal_signed_with_expiry`` (промт КАРМАНА #1404): прежде запись срока
+    # была написана здесь копией, а в ``app/auth.py`` — второй.
+    return seal_signed_with_expiry(payload, _secret(), OAUTH_STATE_TTL, now=now)
 
 
 def verify_oauth_state(blob: str, *, _now: Optional[float] = None) -> Optional[Dict[str, Any]]:
@@ -149,22 +152,14 @@ def verify_oauth_state(blob: str, *, _now: Optional[float] = None) -> Optional[D
     Срок — «включительно»: ``exp`` это момент, в который blob УЖЕ мёртв
     (та же граница, что у сессионного токена в ``app/auth.py``).
 
-    Разбор подписи — по общему правилу (app/signed.py::open_signed): мусорный
-    блок — это «не наш», а не исключение. Прежде здесь правило было написано
-    копией правила сессионного токена, и копия ловила меньше исключений:
-    не-объектный payload ронял маршрут в 500 вместо отказа по существу
-    (промт КАРМАНА #1260).
+    Разбор подписи и проверка срока — по общему правилу (app/signed.py):
+    мусорный блоб — это «не наш», а не исключение. Прежде здесь правило было
+    написано копией правила сессионного токена, и копия ловила меньше
+    исключений: не-объектный payload ронял маршрут в 500 вместо отказа по
+    существу (промт КАРМАНА #1260); проверка срока была второй копией того же
+    правила (промт КАРМАНА #1404).
     """
-    payload = open_signed(blob, _secret())
-    if payload is None:
-        return None
-    now = time.time() if _now is None else _now
-    try:
-        if int(payload.get("exp", 0)) <= now:
-            return None
-    except (TypeError, ValueError):
-        return None
-    return payload
+    return open_signed_fresh(blob, _secret(), now=_now)
 
 
 # ---------------------------------------------------------------------------

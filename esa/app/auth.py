@@ -37,7 +37,7 @@ from .config import (
     get_session_cookie_secure,
     get_web_secret,
 )
-from .signed import open_signed, seal_signed
+from .signed import open_signed_fresh, seal_signed_with_expiry
 
 logger = logging.getLogger(__name__)
 
@@ -337,12 +337,13 @@ def issue_session_token(
         "role": role,
         "pf": pwd_fragment,
         "iat": int(now),
-        "exp": int(now + ttl_seconds),
     }
     # Подпись блоба — правило ОДНО на сервис (app/signed.py): тот же формат
     # «b64url(json).b64url(hmac)», что и у state-blob ВК-входа, значит и
-    # реализация одна (промт КАРМАНА #1260).
-    return seal_signed(payload, _secret())
+    # реализация одна (промт КАРМАНА #1260). Срок блоба пишет тоже он —
+    # ``seal_signed_with_expiry`` (промт КАРМАНА #1404): прежде запись срока
+    # была написана здесь копией, а в state-blob ВК-входа — второй.
+    return seal_signed_with_expiry(payload, _secret(), ttl_seconds, now=now)
 
 
 def verify_session_token(token: str, _now: Optional[float] = None) -> Optional[Dict[str, Any]]:
@@ -352,19 +353,14 @@ def verify_session_token(token: str, _now: Optional[float] = None) -> Optional[D
     УЖЕ мёртв. Прежнее ``exp < now`` оставляло токен живым ещё на секунду
     после срока (и расходилось с порталом, где та же проверка — ``exp <= now``).
 
-    Разбор подписи — по общему правилу (app/signed.py::open_signed): мусорный
-    блок — это «не наш», а не исключение.
+    Разбор подписи и проверка срока — по общему правилу (app/signed.py):
+    мусорный блоб — это «не наш», а не исключение (промт КАРМАНА #1404:
+    прежде проверка срока была написана здесь копией, а в state-blob ВК-входа —
+    второй, и правка в одной не доезжала до другой).
     """
-    payload = open_signed(token, _secret())
-    if payload is None:
-        return None
-    now = time.time() if _now is None else _now
-    try:
-        if int(payload.get("exp", 0)) <= now:
-            return None
-    except (TypeError, ValueError):
-        return None
-    return payload
+    return open_signed_fresh(token, _secret(), now=_now)
+
+
 
 
 # ---------------------------------------------------------------------------

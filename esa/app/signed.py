@@ -23,6 +23,10 @@
 (``<ts>.<подпись>``). Он сюда НЕ относится и живёт по-своему; смешивать его с
 этим форматом нельзя.
 
+Правило «срок подписанного блоба» — тоже здесь (промт КАРМАНА #1404): запись
+срока и его проверка были написаны в четырёх местах (два носителя, запись и
+проверка), а сканера копий на это правило не было.
+
 Подпись сравнивается ``hmac.compare_digest`` (по БАЙТАМ) и в постоянном времени.
 """
 
@@ -31,6 +35,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import time
 from typing import Any, Dict, Mapping, Optional
 
 from .b64 import b64d, b64e
@@ -69,4 +74,94 @@ def open_signed(blob: str, secret: bytes) -> Optional[Dict[str, Any]]:
     return payload
 
 
-__all__ = ["open_signed", "seal_signed"]
+# ---------------------------------------------------------------------------
+# Правило «срок подписанного блоба» — ОДНО место на сервис
+# (промт КАРМАНА #1404)
+# ---------------------------------------------------------------------------
+#
+# Причина. Подписанный блоб с полем ``exp`` носят ДВА независимых носителя:
+#
+# - сессионный токен ЕСА (``app/auth.py``);
+# - подписанный state-blob ВК-входа (``app/oidc/vk_upstream.py``).
+#
+# И запись срока, и его проверка были написаны в каждом носителе СВОИМИ
+# словами — четыре места, символ в символ одно и то же:
+#
+#   * ``app/auth.py::issue_session_token`` — ``"exp": int(now + ttl_seconds)``;
+#   * ``app/oidc/vk_upstream.py::sign_oauth_state`` — ``body["exp"] = int(now + OAUTH_STATE_TTL)``;
+#   * ``app/auth.py::verify_session_token`` — ``int(payload.get("exp", 0)) <= now``;
+#   * ``app/oidc/vk_upstream.py::verify_oauth_state`` — то же выражение.
+#
+# Копия копия: правка в одной копии не доезжала до другой — ровно тот дефект
+# («правка в одной копии — не правка, а расхождение»), который проект закрывает
+# для правил cookie (#1218, #1240, #1361), для значений извне (#1338) и для
+# адреса возврата (#554, #1149, #1338, #1389). И сканера копий на это правило
+# не было: прежние сканеры смотрели на другие признаки.
+#
+# Теперь правило одно — здесь: запись срока (``seal_signed_with_expiry``) и его
+# проверка (``open_signed_fresh``), а потребители берут их отсюда.
+#
+# ⚠️ Граница прежняя: ``exp`` — момент, в который блоб УЖЕ мёртв (сравнение
+# «включительно»), а блоб без ``exp`` или с нечисловым сроком — недействителен.
+# Формат подписанного блоба и сами выданные токены не меняются: запись срока
+# даёт тот же байт-в-байт результат, что и прежняя (см. тест).
+
+
+def seal_signed_with_expiry(
+    payload: Mapping[str, Any],
+    secret: bytes,
+    ttl_seconds: int,
+    *,
+    now: Optional[float] = None,
+) -> str:
+    """Подписать payload вместе со сроком — срок пишется ОДНО место.
+
+    Срок (``exp``) добавляется последним ключом — ровно как прежде, то есть
+    подписанный блоб выходит байт-в-байт тем же, что и до правки.
+    """
+    moment = time.time() if now is None else now
+    body = dict(payload)
+    body["exp"] = int(moment + ttl_seconds)
+    return seal_signed(body, secret)
+
+
+def signed_expired(payload: Mapping[str, Any], now: float) -> bool:
+    """Истёк ли срок блоба (``exp``)?
+
+    Граница — «включительно»: ``exp`` это момент, в который блоб УЖЕ мёртв.
+    Блок без срока или с нечисловым сроком — недействителен (то же, что было
+    в прежних копиях: отсутствие или мусор в ``exp`` — «не наш»).
+    """
+    try:
+        return int(payload.get("exp", 0)) <= now
+    except (TypeError, ValueError):
+        return True
+
+
+def open_signed_fresh(
+    blob: str,
+    secret: bytes,
+    *,
+    now: Optional[float] = None,
+) -> Optional[Dict[str, Any]]:
+    """Разобрать подписанный блоб И проверить его срок.
+
+    ``None`` — подпись не сошлась, блоб битый, полезная нагрузка — не объект
+    или срок истёк.
+    """
+    payload = open_signed(blob, secret)
+    if payload is None:
+        return None
+    moment = time.time() if now is None else now
+    if signed_expired(payload, moment):
+        return None
+    return payload
+
+
+__all__ = [
+    "open_signed",
+    "open_signed_fresh",
+    "seal_signed",
+    "seal_signed_with_expiry",
+    "signed_expired",
+]

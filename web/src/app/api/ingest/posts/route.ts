@@ -10,6 +10,7 @@ import {
   findDuplicateByTitle,
   imageExtensionFor,
   isHttpUrl,
+  isParseableDate,
   MAX_IMAGES,
   normalizeVideos,
   planMediaDelivery,
@@ -173,6 +174,34 @@ export async function POST(request: Request): Promise<NextResponse> {
   if (!isHttpUrl(sourceUrl)) {
     return NextResponse.json(
       { error: 'sourceUrl must be an http(s) URL' },
+      { status: 400 },
+    )
+  }
+  // Дата новости и дата публикации — тоже значения ИЗВНЕ, и тоже уходят в
+  // поля дат документа. Проверка — на границе, тем же правилом, что и для
+  // sourceUrl: непригодная дата — это 400 с внятной причиной, а не 500 из
+  // глубины ORM (промт КАРМАНА #1404).
+  //
+  // Что было. Проверки на границе не было вовсе, и дату проверял уже Payload,
+  // на записи: поле даты отвечает «notValidDate», если `Date.parse` не берёт
+  // значение. Отказ приходил непойманным исключением — маршрут его не ловит,
+  // — то есть публичная доставка отвечала 500 («сервер сломался»), новость
+  // терялась (пост не создан), и ни оператор, ни шлюз не видели причины.
+  //
+  // Пустая дата — это «даты нет» (прежнее поведение: запасная дата), а
+  // непригодная — отказ по существу.
+  const rawDate = asText(body.date)
+  if (rawDate !== undefined && rawDate !== '' && !isParseableDate(rawDate)) {
+    return NextResponse.json({ error: 'date must be a parseable date' }, { status: 400 })
+  }
+  const rawPublishedAt = asText(body.publishedAt)
+  if (
+    rawPublishedAt !== undefined &&
+    rawPublishedAt !== '' &&
+    !isParseableDate(rawPublishedAt)
+  ) {
+    return NextResponse.json(
+      { error: 'publishedAt must be a parseable date' },
       { status: 400 },
     )
   }
@@ -364,8 +393,8 @@ export async function POST(request: Request): Promise<NextResponse> {
     // прежние, а не новые (новые освобождаются как «не дошедшие до поста», и
     // ссылка на удалённый файл молча обнулялась бы).
     inlineMediaIds: existingPost ? plan.inlineMediaIds : undefined,
-    date: asText(body.date),
-    publishedAt: asText(body.publishedAt),
+    date: rawDate,
+    publishedAt: rawPublishedAt,
     sectionId,
     nowIso: new Date().toISOString(),
     // Прежние даты поста: если источник не прислал дату, новость не должна
