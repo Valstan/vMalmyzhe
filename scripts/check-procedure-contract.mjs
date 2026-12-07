@@ -64,6 +64,30 @@ const checks = [
     what: 'скрипт делает read-back (живой список и архивный)',
     ok: script.includes('&archived=1') && script.includes('archived=1'),
   },
+  {
+    // Порядок в скрипте, а не только наличие: тело архивации собирается
+    // `jq --argjson` — а при пустом PROMPT_ID jq падает («invalid JSON text
+    // passed to --argjson») и валит ВЕСЬ прогон, включая режим verify, где
+    // PROMPT_ID пуст по определению. То есть тело обязано собираться только
+    // внутри режима archive и только после проверки PROMPT_ID. Именно так один
+    // режим сломал другой: шаг archive отработал, а контрольная проба verify
+    // легла (exit 2).
+    //
+    // Проверяем ВЫЗОВ функции (строка `build_archive_body` без отступа), а не
+    // наличие строки `--argjson`: иначе зелёным был бы и сломанный порядок.
+    what: 'тело архивации собирается только в режиме archive и после проверки PROMPT_ID',
+    ok: (() => {
+      const call = script.search(/^build_archive_body$/m)
+      if (call < 0) return false
+      const body = script.indexOf('--argjson i', script.indexOf('build_archive_body() {'))
+      return (
+        body > 0 &&
+        body < call &&
+        call > script.indexOf('if [ "$MODE" != "archive" ]') &&
+        call > script.indexOf('PROMPT_ID не задан или не число')
+      )
+    })(),
+  },
 ]
 
 let failed = 0
