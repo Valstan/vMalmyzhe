@@ -132,6 +132,13 @@ urgency: low | normal | high
   **архив = «сделано»** (слитый PR), а не «взял в работу»; шаг — в
   `.claude/commands/close_session.md`. Токена нет в доступе — не выдумывать обход:
   сказать в `docs/SESSION_HANDOFF.md` и письмом Мозгу.
+  **Исполняемый шаг (не описание):** workflow `Grant prompts token`, режим
+  `archive`, вход `prompt_id` — `gh workflow run grant-prompts-token.yml -f
+  mode=archive -f prompt_id=<id>`; скрипт берёт токен паспортной сессией, шлёт POST
+  и делает read-back (в живых промта нет, в архиве он есть с датой). Гейт «шаг
+  описан ⇒ шаг исполним» — `node scripts/check-procedure-contract.mjs`: без него
+  дыра «промт не заархивирован» возвращалась в каждой нитке (04.12 шаг **описали**,
+  но исполнять его было нечем).
   **Зеркало и выдачи — паспортом** (ADR-0012, форма Б): запись в комнату идёт
   сессией, открытой по удостоверению прогона (OIDC), а не комнатным токеном с
   бокса; скрипты — `.github/scripts/vault-mirror.sh`, `vault-grant.sh`,

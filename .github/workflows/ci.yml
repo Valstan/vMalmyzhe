@@ -75,6 +75,15 @@ jobs:
           corepack enable
           corepack prepare pnpm@10.15.0 --activate
 
+      # Гейт «шаг описан ⇒ шаг исполним» (промт КАРМАНА #1404). Шаг закрытия
+      # нитки «промт раздела → в архив» был ОПИСАН в .claude/commands/
+      # close_session.md, но исполнять его было нечем: скрипт раздела умел
+      # только читать. Дыра «промт не заархивирован» из-за этого повторялась
+      # в каждой нитке. Проверка читает договор и сверяет его с репозиторием:
+      # описанная команда обязана существовать и работать.
+      - name: Procedure contract
+        run: node scripts/check-procedure-contract.mjs
+
       - name: Install deps
         working-directory: web
         run: pnpm install --frozen-lockfile
