@@ -1,6 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'crypto'
 
-import { isSvgImageType } from './mediaTypes'
+import { isSvgImageType, mimeEssence } from './mediaTypes'
 import { truncateText } from './text'
 
 // Чистая логика ingest-конвейера, вынесенная из route.ts, чтобы её можно было
@@ -126,7 +126,12 @@ const IMAGE_EXTENSIONS: Record<string, string> = {
 // Неизвестные растровые типы (AVIF, HEIC) принимаем — расширение выводится из
 // типа, а не подставляется «jpg».
 export const imageExtensionFor = (mime: string): string | undefined => {
-  const type = mime.trim().toLowerCase()
+  // «Какой это тип» спрашивается по ОБЩЕМУ правилу (`lib/mediaTypes.ts::mimeEssence`):
+  // без параметров («; charset=utf-8») и в нижнем регистре. Прежде здесь была своя
+  // копия правила (приведение к нижнему регистру, но параметры НЕ снимались) —
+  // и «image/png; charset=utf-8» давал расширение «pngcharsetutf8», мусорное
+  // имя файла. Правило одно на портал (промт КАРМАНА #1466).
+  const type = mimeEssence(mime)
   if (!type.startsWith('image/')) return undefined
   // SVG — семейством, а не «ровно image/svg+xml» (промт КАРМАНА #1149): тип
   // приходит из Content-Type источника, то есть извне, и «image/svg» либо
@@ -714,7 +719,14 @@ export const fetchImage = async (
     releaseBody(response)
     throw new Error(`HTTP ${response.status}`)
   }
-  const mime = response.headers.get('content-type')?.split(';')[0]?.trim() || 'image/jpeg'
+  // Тип — по общему правилу портала (`lib/mediaTypes.ts::mimeEssence`): без
+  // параметров и в нижнем регистре. Прежде здесь была своя копия правила
+  // (параметры снимались, но к нижнему регистру НЕ приводилось) — и тип уходил
+  // в `mimetype` коллекции Media в том регистре, в каком его прислал источник.
+  // А список допустимых типов и список точных строк для размеров проверяются
+  // РЕГИСТРОЗАВИСИМО ('IMAGE/PNG'.startsWith('image/') — false).
+  // Правило одно на портал (промт КАРМАНА #1466).
+  const mime = mimeEssence(response.headers.get('content-type') ?? '') || 'image/jpeg'
   const declared = response.headers.get('content-length')
   if (declared && Number(declared) > maxBytes) {
     releaseBody(response)

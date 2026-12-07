@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { renderToStaticMarkup } from 'react-dom/server'
 
 import LoginPage from './page'
@@ -104,5 +104,45 @@ describe('страница входа: требования регистраци
 
     const registerHtml = await render({ mode: 'register', error: 'invalid_request' })
     expect(registerHtml).toContain('от 8 знаков')
+  })
+})
+
+// Адрес ЕСА из окружения уходит в ссылку «Войти через ВК ID» — то есть в
+// `href` на ПУБЛИЧНОЙ странице. Значит, он должен быть АДРЕСОМ (промт КАРМАНА
+// #1466).
+//
+// Причина. Адрес читался из окружения как есть (обрезка хвостового слэша — и
+// всё), и уходил в `href` без проверки. Опечатка в prod-env доезжала до ссылки
+// на нашем домене: «//чужой.дом» — уход человека с сайта на чужой дом (React
+// такие URL пропускает), «javascript:…» React 19 подменяет заглушкой — но
+// правило «адрес из окружения — это адрес» нарушено в любом случае, и в
+// журнале не было ни строки.
+//
+// Правила проекта: «адрес из окружения — это адрес» (`lib/address.mjs::normalizeUrl`,
+// промт КАРМАНА #1218) и «адрес, уходящий в href» (`lib/redirectTarget.ts::safeHref`,
+// промт КАРМАНА #1115).
+describe('страница входа: адрес ЕСА из окружения', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  it('непригодный адрес — ссылки ВК-входа нет', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.stubEnv('ESA_PUBLIC_URL', 'javascript:alert(1)')
+
+    const html = await render({})
+
+    expect(html).not.toContain('Войти через ВК ID')
+    expect(html).toContain('Вход через ВК ID сейчас недоступен')
+  })
+
+  it('пригодный адрес — ссылка ведёт в ВК-вход ЕСА', async () => {
+    vi.stubEnv('ESA_PUBLIC_URL', 'https://xn--b1ae3a1a.xn--80adkdyec4j.xn--p1ai')
+
+    const html = await render({})
+
+    expect(html).toContain('Войти через ВК ID')
+    expect(html).toContain('/auth/vk/login?next=')
   })
 })

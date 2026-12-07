@@ -130,6 +130,143 @@ describe('конфигурация внутреннего API', () => {
   })
 })
 
+// Правило «адрес ЕСА из окружения — это адрес» — ОДНО место на портал
+// (промт КАРМАНА #1466).
+//
+// Причина. Правило «как взять адрес сервиса ЕСА из окружения» было написано
+// в `lib/auth/esaInternal.ts::esaAddressFromEnv` — и оно проверяло только одно:
+// «задано ли значение». Насколько это значение ПОХОЖЕ на адрес, не проверялся
+// никто. При этом адрес из окружения уходит на публичную страницу входа
+// (`app/(frontend)/login/page.tsx`) и там собирается в `href` без проверки
+// (`lib/redirectTarget.ts::safeHref`, промт КАРМАНА #1115).
+//
+// Что из этого было. Опечатка в prod-env («вход.вмалмыже.рф» без схемы,
+// «javascript:…», «//чужой.дом») доезжала до `href` на странице входа как
+// есть. «//чужой.дом» — ссылка ведёт человека с нашего домена на чужой (React
+// такие URL пропускает), а «javascript:…» React 19 подменяет заглушкой — но
+// полагаться на защиту React в правиле нельзя: правило «адрес из окружения —
+// это адрес» нарушено в любом случае, и в журнале не было ни строки.
+//
+// Канон проекта: «адрес из окружения — это адрес» (`lib/address.mjs::normalizeUrl`,
+// промт КАРМАНА #1218) — http(s), без query и fragment, иначе «не адрес».
+// Тот же адрес у issuer'а ЕСА (`lib/securityHeaders.mjs::esaIssuerUrl`) и у
+// сайта (`lib/site.ts::configuredServerUrlValue`) проверяется этим правилом.
+describe('адрес ЕСА из окружения — это адрес (промт КАРМАНА #1466)', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+    vi.restoreAllMocks()
+  })
+
+  it('непригодный адрес — адреса нет, а не «как есть»', () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    for (const bad of [
+      'javascript:alert(1)',
+      '//evil.example',
+      'вход.вмалмыже.рф',
+      'https://хост/путь?q=1',
+      'data:text/html,<script>',
+    ]) {
+      vi.stubEnv('ESA_PUBLIC_URL', bad)
+      expect(esaPublicUrl(), bad).toBeNull()
+    }
+  })
+
+  it('пригодный адрес — адрес (хвостовой слэш снят)', () => {
+    vi.stubEnv('ESA_PUBLIC_URL', 'https://xn--b1ae3a1a.xn--80adkdyec4j.xn--p1ai/')
+    expect(esaPublicUrl()).toBe('https://xn--b1ae3a1a.xn--80adkdyec4j.xn--p1ai')
+  })
+
+  it('отказ называет свой факт — в журнале есть строка', () => {
+    vi.stubEnv('ESA_INTERNAL_URL', 'не-адрес')
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+
+    expect(esaInternalUrl()).toBeNull()
+
+    const logged = spy.mock.calls.map((call) => String(call[0])).join(' ')
+    expect(logged).toContain('ESA_INTERNAL_URL')
+  })
+
+  it('внутренний адрес — тоже адрес, а не любая строка', () => {
+    vi.stubEnv('ESA_INTERNAL_URL', 'javascript:alert(1)')
+    expect(esaInternalUrl()).toBeNull()
+  })
+
+  it('сканер копий: адрес ЕСА из окружения проверяется ПРАВИЛОМ, а не копией', () => {
+    // Признак копии — место, где адрес ЕСА читается из окружения БЕЗ проверки
+    // «это вообще адрес?» (`lib/address.mjs::normalizeUrl`). Каноническое место —
+    // `lib/auth/esaInternal.ts`; правило одно на портал.
+    //
+    // Комментарии не в счёт: упоминание адреса в комментарии копией правила
+    // не является.
+    const srcDir = fileURLToPath(new URL('../..', import.meta.url))
+    const walk = (dir: string): string[] => {
+      const found: string[] = []
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith('.')) continue
+        const full = `${dir}${entry.name}`
+        if (entry.isDirectory()) found.push(...walk(`${full}/`))
+        else if (/\.(ts|tsx|mjs)$/.test(entry.name)) found.push(full)
+      }
+      return found
+    }
+    const codeOf = (file: string): string =>
+      readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => {
+          const trimmed = line.trim()
+          return !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*')
+        })
+        .join('\n')
+
+    const offenders: string[] = []
+    for (const file of walk(srcDir)) {
+      const rel = file.slice(srcDir.length)
+      if (/\.test\.(ts|tsx)$/.test(file)) continue
+      const code = codeOf(file)
+      if (!/process\.env\.ESA_(PUBLIC|INTERNAL)_URL/.test(code)) continue
+      if (!code.includes('normalizeUrl')) offenders.push(rel)
+    }
+    expect(offenders).toEqual([])
+  })
+
+  it('сканер копий: адрес ЕСА, уходящий в href, проверяется safeHref', () => {
+    // Признак копии — страница, которая берёт адрес ЕСА для ссылки и уходит в
+    // `href` без общего правила (`lib/redirectTarget.ts::safeHref`, промт
+    // КАРМАНА #1115). Раньше так было на странице входа: адрес из окружения
+    // подставлялся в `href` как есть.
+    const srcDir = fileURLToPath(new URL('../..', import.meta.url))
+    const walk = (dir: string): string[] => {
+      const found: string[] = []
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        if (entry.name.startsWith('.')) continue
+        const full = `${dir}${entry.name}`
+        if (entry.isDirectory()) found.push(...walk(`${full}/`))
+        else if (/\.(ts|tsx|mjs)$/.test(entry.name)) found.push(full)
+      }
+      return found
+    }
+    const codeOf = (file: string): string =>
+      readFileSync(file, 'utf8')
+        .split('\n')
+        .filter((line) => {
+          const trimmed = line.trim()
+          return !trimmed.startsWith('//') && !trimmed.startsWith('*') && !trimmed.startsWith('/*')
+        })
+        .join('\n')
+
+    const offenders: string[] = []
+    for (const file of walk(srcDir)) {
+      const rel = file.slice(srcDir.length)
+      if (/\.test\.(ts|tsx)$/.test(file)) continue
+      const code = codeOf(file)
+      if (!code.includes('esaPublicUrl')) continue
+      if (!code.includes('href=')) continue
+      if (!code.includes('safeHref')) offenders.push(rel)
+    }
+    expect(offenders).toEqual([])
+  })
+})
+
 describe('вход и регистрация', () => {
   afterEach(() => {
     vi.unstubAllEnvs()
