@@ -72,10 +72,16 @@ echo "::add-mask::$VALUE"
 # Значение — в файл, а не в переменную: в argv не попадает.
 printf '%s' "$VALUE" > "$TMPD/value"
 
-# Тело запроса — файлом: значение токена в argv не попадает, тело собирается
-# jq-ом (кавычки и переводы строк в аргументе ломаются намертво).
-jq -n --arg p "$PROJECT" --argjson i "$PROMPT_ID" \
-  '{project:$p,id:$i,archived:true}' > "$TMPD/archive.json"
+# Тело запроса собирается ТОЛЬКО в режиме archive и ТОЛЬКО после проверки
+# PROMPT_ID. Причина: `jq --argjson` с пустым значением падает («invalid JSON
+# text passed to --argjson») и валит весь прогон — включая режим verify, где
+# PROMPT_ID пуст по определению. То есть один режим ломал другой: шаг archive
+# отрабатывал, а контрольная проба verify легла (exit 2). Проверка порядка
+# живёт в scripts/check-procedure-contract.mjs.
+build_archive_body() {
+  jq -n --arg p "$PROJECT" --argjson i "$PROMPT_ID" \
+    '{project:$p,id:$i,archived:true}' > "$TMPD/archive.json"
+}
 
 # Значение уходит в curl через конфиг-файл: в argv не попадает.
 {
@@ -128,6 +134,9 @@ fi
 case "$PROMPT_ID" in
   ''|*[!0-9]*) die "PROMPT_ID не задан или не число — архивировать нечего" ;;
 esac
+
+# Тело — после проверки PROMPT_ID (см. build_archive_body).
+build_archive_body
 
 # Правило «архив = сделано»: до записи проверяем, что промт ЖИВОЙ. Архивировать
 # можно только то, что ещё в выдаче; уже архивированное — не трогаем.
