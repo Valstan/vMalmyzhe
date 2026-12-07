@@ -390,6 +390,65 @@ describe('тип картинки: расширение из типа, SVG не 
   })
 })
 
+// Правило «тип по существу» — ОДНО место на портал (промт КАРМАНА #1466).
+//
+// Причина. Правило «какой это тип файла» (снять параметры «; charset=…», привести
+// к нижнему регистру) было написано в проекте ТРЕМЯ копиями, и копии разошлись:
+//
+//   * `lib/mediaTypes.ts::mimeEssence` — полное правило (но приватное, поэтому
+//     переиспользовать его было нельзя);
+//   * `lib/ingest.ts::imageExtensionFor` — своя копия: приводит к нижнему
+//     регистру, но параметры НЕ снимает;
+//   * `lib/ingest.ts::fetchImage` — своя копия: параметры снимает, но к нижнему
+//     регистру НЕ приводит.
+//
+// Что из этого было. Внутри одной функции «какой это тип» спрашивалось двумя
+// способами: SVG-семейство отсекалось по существу («image/svg+xml; charset=utf-8»
+// — тот же SVG), а известные типы и запасной подтип смотрели на строку как есть.
+// То есть «image/png; charset=utf-8» давал расширение «pngcharsetutf8» — мусорное
+// имя файла. А вторая копия правила отдавала тип в том регистре, в каком его
+// прислал источник, — и этот регистр уходит в `mimetype` коллекции Media, где
+// список допустимых проверяется РЕГИСТРОЗАВИСИМО ('IMAGE/PNG'.startsWith
+// ('image/') — false).
+//
+// Правило одно на портал: `lib/mediaTypes.ts::mimeEssence`. Сканер копий —
+// в `lib/mediaTypes.test.ts`.
+describe('тип по существу — одно правило (промт КАРМАНА #1466)', () => {
+  const imageUrl = 'https://cdn.test/a.jpg'
+
+  it('расширение не собирается из мусорного подтипа', () => {
+    // «image/png; charset=utf-8» — тот же PNG. Прежде расширение получалось
+    // «pngcharsetutf8»: параметры не снимались, а подтип выводился из строки
+    // как есть (все не-буквы выбрасывались, но остатки оставались).
+    expect(imageExtensionFor('image/png; charset=utf-8')).toBe('png')
+    expect(imageExtensionFor('image/jpeg;charset=binary')).toBe('jpg')
+    expect(imageExtensionFor('image/webp ; charset=utf-8')).toBe('webp')
+  })
+
+  it('тип из заголовка источника приводится к существу и к нижнему регистру', async () => {
+    // Регистр приходит ИЗВНЕ (заголовок Content-Type источника) и уходит в
+    // `mimetype` коллекции Media, где список допустимых типов проверяется
+    // РЕГИСТРОЗАВИСИМО, а размеры и уменьшенные копии — по списку точных
+    // строк в нижнем регистре ('IMAGE/PNG' там нет).
+    const fetchImpl = async () =>
+      new Response(Buffer.from([1, 2, 3]), {
+        headers: { 'content-type': 'IMAGE/PNG; charset=binary' },
+      })
+
+    const image = await fetchImage(imageUrl, { maxBytes: 1024, timeoutMs: 1000, fetchImpl })
+
+    expect(image.mime).toBe('image/png')
+  })
+
+  it('без заголовка типа — прежний запасной тип', async () => {
+    const fetchImpl = async () => new Response(Buffer.from([1, 2, 3]))
+
+    const image = await fetchImage(imageUrl, { maxBytes: 1024, timeoutMs: 1000, fetchImpl })
+
+    expect(image.mime).toBe('image/jpeg')
+  })
+})
+
 describe('заголовок из текста — срез по code point’ам (промт #412)', () => {
   const loneSurrogates = (value: string): number =>
     [...value].filter((ch) => {

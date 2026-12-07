@@ -3,6 +3,7 @@ import type { Metadata } from 'next'
 import { authErrorText } from '../../../lib/auth/errors'
 import { esaPublicUrl } from '../../../lib/auth/esaInternal'
 import { sanitizeNextPath } from '../../../lib/auth/nextPath'
+import { safeHref } from '../../../lib/redirectTarget'
 import { firstParam, type SearchParams } from '../../../lib/searchParams'
 import { SITE_URL } from '../../../lib/site'
 
@@ -42,8 +43,19 @@ export default async function LoginPage({ searchParams }: Args) {
   // правило одно на страницу, парольный вход и возврат из ВК.
   const next = sanitizeNextPath(firstParam(sp.next)) ?? '/'
   const esaUrl = esaPublicUrl()
+  // ⚠️ Адрес, уходящий в `href`, проверяется общим правилом портала
+  // (`lib/redirectTarget.ts::safeHref`) — тем же, что ссылка в тексте новости,
+  // ссылка на оригинал и пункт меню (промт КАРМАНА #1115). Раньше проверки
+  // здесь не было: адрес ЕСА из окружения подставлялся в ссылку как есть.
+  //
+  // Теперь адрес из окружения — ещё и АДРЕС (промт КАРМАНА #1466): «это
+  // http(s)-адрес» проверяется при чтении окружения
+  // (`lib/auth/esaInternal.ts::esaAddressFromEnv`), а здесь — последний рубеж:
+  // ссылка, которая не годится, не рендерится вовсе.
   const vkHref = esaUrl
-    ? `${esaUrl}/auth/vk/login?next=${encodeURIComponent(`${SITE_URL}/api/auth/vk-return?next=${encodeURIComponent(next)}`)}`
+    ? safeHref(
+        `${esaUrl}/auth/vk/login?next=${encodeURIComponent(`${SITE_URL}/api/auth/vk-return?next=${encodeURIComponent(next)}`)}`,
+      )
     : null
 
   return (

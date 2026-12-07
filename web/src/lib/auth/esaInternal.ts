@@ -18,6 +18,7 @@
 // «не задано». Правило одно на портал (промт КАРМАНА #1198); прежде оно было
 // написано здесь своими словами в четырёх местах.
 
+import { normalizeUrl } from '../address.mjs'
 import { envValueOr } from '../envValue'
 
 export type EsaUser = {
@@ -88,10 +89,35 @@ const TIMEOUT_MS = 5_000
 // ЕСА» (#1338).
 //
 // Правило: значение из окружения (пустое или ПРОБЕЛЬНОЕ — «не задано», см.
-// `lib/envValue.ts`), хвостовой слэш снят; «не задано» — адреса нет (null).
-const esaAddressFromEnv = (raw: string | undefined): string | null => {
+// `lib/envValue.ts`); заданное значение должно разбираться как http(s)-адрес
+// без query и fragment; «не задано» или «не адрес» — адреса нет (null).
+//
+// ⚠️ И адрес из окружения — это АДРЕС (промт КАРМАНА #1466). Прежде здесь
+// проверялось только «задано ли значение»: опечатка в prod-env
+// («вход.вмалмыже.рф» без схемы, «javascript:…», «//чужой.дом») доезжала до
+// `href` на публичной странице входа как есть — то есть по ссылке «Войти через
+// ВК ID» человек мог уйти с сайта на чужой дом, а в журнале не было ни строки.
+// Теперь адрес проверяется тем же правилом, что и issuer ЕСА и адрес сайта
+// (`lib/address.mjs::normalizeUrl`, plain ESM: правило одно на портал), а отказ
+// называет свой факт.
+//
+// Одна строка в журнале на ПРИЧИНУ, а не на каждый запрос: конфиг читается на
+// каждом запросе, и без этого журнал заливался бы одинаковыми строками (то же,
+// что с отказом конфигурации ЕСА в `lib/auth/esa.ts`).
+const reportedAddressFailures = new Set<string>()
+
+const esaAddressFromEnv = (name: string, raw: string | undefined): string | null => {
   const value = envValueOr(raw, '')
-  return value ? value.replace(/\/$/, '') : null
+  if (!value) return null
+  const address = normalizeUrl(value)
+  if (!address) {
+    if (!reportedAddressFailures.has(name)) {
+      reportedAddressFailures.add(name)
+      console.error(`[esa] ${name} не разбирается как http(s)-адрес — считаем его «не задан»`)
+    }
+    return null
+  }
+  return address
 }
 
 // Адрес внутреннего API ЕСА. Без дефолта: неизвестный адрес — это «входа нет»,
@@ -102,7 +128,8 @@ const esaAddressFromEnv = (raw: string | undefined): string | null => {
 // Причина (промт КАРМАНА #1198): правило было написано здесь своими словами
 // (`(process.env.X || '').trim()`) — копия общего правила, и копии разъезжаются
 // с каноном. Так же читает окружение сервис ЕСА (`esa/app/config.py::_env`).
-export const esaInternalUrl = (): string | null => esaAddressFromEnv(process.env.ESA_INTERNAL_URL)
+export const esaInternalUrl = (): string | null =>
+  esaAddressFromEnv('ESA_INTERNAL_URL', process.env.ESA_INTERNAL_URL)
 
 // Общий токен сервер-сервер. Пустой = внутренний API недоступен.
 const esaInternalToken = (): string => envValueOr(process.env.ESA_INTERNAL_TOKEN, '')
@@ -252,4 +279,5 @@ export const esaServices = async (): Promise<EsaResult<EsaService[]>> => {
 
 // Публичный адрес ЕСА для ВК-входа: браузер идёт туда сам, без прокси.
 // Тот же адрес из окружения — тем же правилом (`esaAddressFromEnv` выше).
-export const esaPublicUrl = (): string | null => esaAddressFromEnv(process.env.ESA_PUBLIC_URL)
+export const esaPublicUrl = (): string | null =>
+  esaAddressFromEnv('ESA_PUBLIC_URL', process.env.ESA_PUBLIC_URL)
