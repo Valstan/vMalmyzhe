@@ -24,13 +24,17 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: 'status — показать; propose — перепредложить выдачу; revoke — отозвать по id; verify — проба раздела'
+        description: 'status — показать; propose — перепредложить выдачу; revoke — отозвать по id; verify — проба раздела; archive — заархивировать промт раздела'
         required: true
         default: 'status'
         type: choice
-        options: [status, propose, revoke, verify]
+        options: [status, propose, revoke, verify, archive]
       grant_id:
         description: 'id выдачи для revoke'
+        required: false
+        type: string
+      prompt_id:
+        description: 'id промта раздела для archive (обязателен в режиме archive)'
         required: false
         type: string
 
@@ -52,9 +56,11 @@ jobs:
           ALIAS: PROMPTS_TOKEN_VMALMYZHE
           NOTE: 'Токен раздела промтов vMalmyzhe — проект забирает свой раздел и архивирует выполненное (мандат 2026-11-08)'
           GRANT_ID: ${{ inputs.grant_id }}
+          PROJECT: vMalmyzhe
+          PROMPT_ID: ${{ inputs.prompt_id }}
         run: |
           set -euo pipefail
-          if [ "$MODE" = "verify" ]; then
+          if [ "$MODE" = "verify" ] || [ "$MODE" = "archive" ]; then
             bash .github/scripts/vault-prompts-section.sh
           else
             bash .github/scripts/vault-grant.sh
