@@ -84,6 +84,15 @@ jobs:
       - name: Procedure contract
         run: node scripts/check-procedure-contract.mjs
 
+      # Гейт «потолок файла памяти» (мандат Мозга 30.11, brain D-265). Хроника
+      # handoff росла нитку за ниткой: 30.11 файл весил 82 КБ, 08.12 — 481 КБ при
+      # потолке 16 КБ, и «диета» переезжала из нитки в нитку открытым вопросом.
+      # Потолок был правилом в тексте, а не проверкой — ровно тот класс, что у
+      # гейта «шаг описан ⇒ шаг исполним». Красный прогон показан: на прежнем
+      # файле — exit 1 (481.5 КБ при потолке 16 КБ).
+      - name: Memory ceiling
+        run: node scripts/check-memory-ceiling.mjs
+
       - name: Install deps
         working-directory: web
         run: pnpm install --frozen-lockfile

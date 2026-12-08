@@ -45,7 +45,7 @@ corepack pnpm -C web dev            # http://localhost:3004  ·  админка 
 | [`deploy/`](deploy/) | systemd-юниты и nginx-конфиги прод-сервера |
 | [`scripts/`](scripts/) | выгрузка и импорт новостей из ВК |
 | [`design/`](design/) | бриф, дизайн-токены, скриншоты |
-| [`docs/`](docs/) | `SESSION_HANDOFF.md` (состояние), `PUBLISHING.md`, `ESA_MOVE.md`, [`brain/`](docs/brain/) (система мозга проекта) |
+| [`docs/`](docs/) | `SESSION_HANDOFF.md` (стикер: состояние сейчас), `archive/` (хроника сессий), `PUBLISHING.md`, `ESA_MOVE.md`, [`brain/`](docs/brain/) (система мозга проекта) |
 | [`mailbox/to-brain/`](mailbox/to-brain/) | письма Мозгу (переносимые находки) |
 | [`.github/workflows/`](.github/workflows/) | CI: гейты, `deploy-prod.yml`, `deploy-esa.yml`, `apply-migration.yml` |
 
