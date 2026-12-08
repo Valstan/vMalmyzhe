@@ -59,10 +59,10 @@
 | Деплой-обвязка | `deploy/` | systemd-юниты (`vmalmyzhe.service`, `esa.service`), nginx-конфиги (`esa.conf`, `esa-tls.conf`, `setka_maps.conf`, `sarafan-tls.conf`, `sarafan_cache.conf`, `sarafan_cache_snippet.conf`, `sarafan-unavailable.html`), хук certbot | Прод-машина |
 | CI/CD | `.github/workflows/` | `ci.yml` (гейты, включая «шаг описан ⇒ шаг исполним»), `deploy-prod.yml`, `deploy-esa.yml`, `apply-migration.yml`, `audit-deps.yml`, `probe-prod.yml`, `vault-*` (зеркало/паспорт/обмен токена), `grant-*` | GitHub Actions |
 | Скрипты воркфлоу | `.github/scripts/` | `vault-mirror.sh`, `vault-grant.sh`, `vault-prompts-section.sh` (проба раздела И архив промта — режимы `verify`/`archive`), `vault-token-swap.sh` | Работа с комнатой КАРМАНА |
-| Скрипты проекта | `scripts/` | `vk-fetch.mjs` (выгрузка), `vk-import.mjs` (заливка), `selection*.json` (отбор), `check-procedure-contract.mjs` (гейт: описанный шаг обязан быть исполнимым) | Ручной отбор редактором; гейт договора |
+| Скрипты проекта | `scripts/` | `vk-fetch.mjs` (выгрузка), `vk-import.mjs` (заливка), `selection*.json` (отбор), `check-procedure-contract.mjs` (гейт: описанный шаг обязан быть исполнимым), `check-memory-ceiling.mjs` (гейт: файл памяти не выше потолка) | Ручной отбор редактором; гейт договора; гейт потолка памяти |
 | Импорт из ВК | `scripts/` | `vk-fetch.mjs` (выгрузка), `vk-import.mjs` (заливка), `selection*.json` (отбор) | Ручной отбор редактором |
 | Дизайн | `design/` | бриф 30.07, токены, мудборд, скриншоты «до/после» | Референс, не источник правды |
-| Документация | `docs/` | `SESSION_HANDOFF.md` (состояние), `PUBLISHING.md` (runbook публикации), `ESA_MOVE.md` (порядок выкатки ЕСА), `brain/` (эта система) | — |
+| Документация | `docs/` | `SESSION_HANDOFF.md` (стикер: состояние сейчас), `archive/sessions-*.md` (хроника сессий — дом вынесенного), `PUBLISHING.md` (runbook публикации), `ESA_MOVE.md` (порядок выкатки ЕСА), `brain/` (эта система) | — |
 | Почта Мозгу | `mailbox/to-brain/` | письма экосистеме: переносимые находки, отчёты, вопросы | Односторонняя: мы пишем |
 | Связь с владельцем | `hotline/outbox/*.jsonl` | лента исходящих сообщений агенту в телефоне владельца | Формат — JSONL, по строке на сообщение |
 | Памятки агента | `.claude/commands/` | `start.md`, `close_session.md` — исполняемые шаги сессии | Общие для любых инструментов |
@@ -376,7 +376,8 @@
 | `AGENTS.md` | Конституция: правила, границы, гейты | владелец (правила), координатор (постулаты-ссылки) |
 | `docs/brain/` | Мозг: постулаты, линза, приём, реестр, журнал разборов | координатор |
 | `docs/brain/sessions/*.md` | Разборы промтов: кого звали, что решили, что сделали | координатор |
-| `docs/SESSION_HANDOFF.md` | Состояние проекта сейчас, следующий шаг, вопросы владельцу | сессия (`close_session`) |
+| `docs/SESSION_HANDOFF.md` | Состояние проекта сейчас, следующий шаг, вопросы владельцу (стикер, ≤16 КБ) | сессия (`close_session`) |
+| `docs/archive/sessions-*.md` | Хроника сессий (перенос дословный) — дом вынесенного из handoff | сессия (`close_session`) |
 | `docs/PUBLISHING.md`, `docs/ESA_MOVE.md` | Рабочие инструкции (runbook'и) | тот, кто отработал |
 | `mailbox/to-brain/*.md` | Переносимые находки экосистеме | любой, кто нашёл переносимое |
 | `.claude/commands/*.md` | Исполняемые памятки (старт/закрытие сессии) | сессия |
