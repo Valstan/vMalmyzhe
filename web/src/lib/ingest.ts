@@ -338,6 +338,22 @@ export type PostDataInput = {
    * картинок поста — целое» (промт КАРМАНА #526).
    */
   inlineMediaIds?: number[]
+  /**
+   * Содержимое поста НЕ пересобирать — оставить прежнее (промт КАРМАНА #1481).
+   *
+   * Когда это так: доставка НЕПОЛНАЯ (список картинок поста не заменяется) и
+   * доставка не принесла ни текста, ни видео — то есть пересобирать нечего.
+   *
+   * Почему это не «мелочь». `buildContent` кладёт картинки в текст МЕЖДУ
+   * АБЗАЦЕВ, то есть без текста вставить их НЕКУДА: сборка из пустого текста
+   * даёт ПУСТЫЙ документ. То есть прежняя формулировка условия («пересобрать,
+   * если есть текст, видео или картинки») в этом случае перезаписывала
+   * содержимое поста ПУСТЫМ: прежний текст новости исчезал, и прежние картинки
+   * в тексте — тоже, а их файлы оставались (маршрут считал, что они «ещё
+   * показываются»). То есть ровно то, что обещание «список картинок поста —
+   * целое» (#492, #526) запрещает.
+   */
+  keepPreviousContent?: boolean
   date?: string
   publishedAt?: string
   sectionId?: number
@@ -758,8 +774,11 @@ export const buildPostData = (input: PostDataInput) => {
     // остаётся прежняя дата публикации, а не момент доставки.
     publishedAt: input.publishedAt || input.existing?.publishedAt || date,
     section: input.sectionId,
-    content:
-      input.text || input.videos.length || inlineMediaIds.length
+    content: input.keepPreviousContent
+      ? // Содержимое не трогаем: «поле не передано» — значение берётся из
+        // прежнего документа (промт КАРМАНА #1481).
+        undefined
+      : input.text || input.videos.length || inlineMediaIds.length
         ? buildContent(input.text, input.videos, inlineMediaIds)
         : undefined,
     cover: input.mediaIds[0],
