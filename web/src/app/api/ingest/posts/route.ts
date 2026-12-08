@@ -119,6 +119,46 @@ const deleteMediaQuietly = async (
   }
 }
 
+// Отказ записи поста — внятный ответ и освобождение скачанных файлов.
+//
+// Причина (промт КАРМАНА #1481). Запись поста была ЕДИНСТВЕННЫМ местом в
+// маршруте без обработки отказа: ошибка записи (валидация Payload, сбой БД,
+// дрейф схемы) уходила непойманным исключением — то есть публичная граница
+// отвечала «сервер сломался» БЕЗ ПРИЧИНЫ, новость терялась (пост не создан),
+// и ни оператор, ни шлюз не видели, что произошло. Ровно тот класс, что закрыт
+// в промте КАРМАНА #1404 для непригодной даты: значение извне проверяется на
+// границе, а отказ называет свой факт.
+//
+// И второе — про файлы. К моменту записи поста картинки доставки УЖЕ лежат в
+// коллекции Media (по одной на каждую картинку, скачаны раньше по маршруту), но
+// на них ещё никто не ссылается: пост не записан. Отказ оставлял их навсегда —
+// осиротевшие файлы на проде (тот же класс, что закрывался в #412: «копили
+// файлы на проде»). Освобождаем их — на них действительно никто не ссылается.
+//
+// ⚠️ Причина отказа — В ЖУРНАЛ, не в ответ: детали наружу не выдаём (то же, что
+// в маршрутах входа: «ЕСА недоступна — портал цел, деталей наружу не
+// раскрываем»). Ответ — с внятным кодом: отказ валидации — это ошибка данных
+// (400), всё остальное — сбой сервиса (500).
+const postWriteFailed = async (
+  payload: Payload,
+  error: unknown,
+  mediaIds: number[],
+  warnings: string[],
+): Promise<NextResponse> => {
+  // Файлы доставки не привязаны ни к чему — освобождаем их. Сбой удаления не
+  // мешает ответу: причина отказа важнее (сбой удаления — в предупреждениях).
+  for (const id of mediaIds) {
+    await deleteMediaQuietly(payload, id, warnings)
+  }
+  const reason = error instanceof Error ? error.message : String(error)
+  payload.logger.error(`ingest: пост не записан: ${reason}`)
+  const status = (error as { status?: unknown } | null | undefined)?.status
+  if (status === 400) {
+    return NextResponse.json({ error: 'post rejected by validation', warnings }, { status: 400 })
+  }
+  return NextResponse.json({ error: 'post write failed', warnings }, { status: 500 })
+}
+
 export async function POST(request: Request): Promise<NextResponse> {
   // Ключ доставки — по общему правилу «значение задано» (lib/ingestKeys.ts):
   // пустое или пробельное значение — «не задано», то есть доставка не
@@ -393,6 +433,15 @@ export async function POST(request: Request): Promise<NextResponse> {
     // прежние, а не новые (новые освобождаются как «не дошедшие до поста», и
     // ссылка на удалённый файл молча обнулялась бы).
     inlineMediaIds: existingPost ? plan.inlineMediaIds : undefined,
+    // Содержимое поста пересобирается, если доставка принесла текст или видео.
+    // При НЕПОЛНОЙ доставке (список картинок поста не заменяется — план «оставить»)
+    // и доставке без текста и видео пересобирать нечего: пересборка из пустого
+    // текста даёт ПУСТЫЙ документ, то есть прежний текст новости и прежние
+    // картинки в тексте исчезли бы, а их файлы остались бы (маршрут считал бы,
+    // что они «ещё показываются»). То есть ровно то, что обещание «список
+    // картинок поста — целое» (#492, #526) запрещает (промт КАРМАНА #1481).
+    keepPreviousContent:
+      Boolean(existingPost) && plan.outcome === 'keep' && !text && videos.length === 0,
     date: rawDate,
     publishedAt: rawPublishedAt,
     sectionId,
@@ -429,16 +478,23 @@ export async function POST(request: Request): Promise<NextResponse> {
     // освобождения применялось только половиной — обложкой и галереей
     // (промт КАРМАНА #875).
     const oldMediaIds = postMediaIds(existingPost)
-    const updated = await payload.update({
-      collection: 'posts',
-      id: existingPost.id,
-      data: {
-        ...data,
-        ...plan.fields,
-        section: existingPost.section ? undefined : sectionId,
-      },
-      draft: !publish,
-    })
+    let updated: { id: number }
+    try {
+      updated = await payload.update({
+        collection: 'posts',
+        id: existingPost.id,
+        data: {
+          ...data,
+          ...plan.fields,
+          section: existingPost.section ? undefined : sectionId,
+        },
+        draft: !publish,
+      })
+    } catch (error) {
+      // Отказ записи — внятный ответ; файлы доставки освобождаются (на них ещё
+      // никто не ссылается: пост не записан). См. postWriteFailed.
+      return await postWriteFailed(payload, error, mediaIds, warnings)
+    }
 
     if (plan.releaseStale) {
       // Освобождение заменённых файлов: прежние картинки поста больше ему не
@@ -481,11 +537,18 @@ export async function POST(request: Request): Promise<NextResponse> {
     )
   }
 
-  const created = await payload.create({
-    collection: 'posts',
-    data,
-    draft: !publish,
-  })
+  let created: { id: number }
+  try {
+    created = await payload.create({
+      collection: 'posts',
+      data,
+      draft: !publish,
+    })
+  } catch (error) {
+    // Отказ записи — внятный ответ; файлы доставки освобождаются (на них ещё
+    // никто не ссылается: пост не создан). См. postWriteFailed.
+    return await postWriteFailed(payload, error, mediaIds, warnings)
+  }
   return NextResponse.json(
     { created: true, published: publish, id: created.id, warnings },
     { status: 201 },

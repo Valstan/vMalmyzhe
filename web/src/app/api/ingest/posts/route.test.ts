@@ -537,6 +537,101 @@ describe('POST /api/ingest/posts', () => {
     expect(uploads.map((u) => u.value)).not.toContain(20)
   })
 
+  it('неполная доставка БЕЗ текста: содержимое поста не пересобирается', async () => {
+    // Причина (промт КАРМАНА #1481). Условие «пересобирать ли текст поста» было
+    // «текст || видео || картинки для текста» — то есть пересборка шла и когда
+    // доставка не принесла ни текста, ни видео. Но `buildContent` кладёт картинки
+    // МЕЖДУ АБЗАЦЕВ: без текста вставить их некуда, и сборка из пустого текста
+    // даёт ПУСТЫЙ документ. То есть прежний текст новости и прежние картинки в
+    // тексте ПЕРЕЗАПИСЫВАЛИСЬ ПУСТЫМ — молча, без ошибки, — а их файлы оставались
+    // (маршрут считал, что они «ещё показываются»). Ровно то, что обещание
+    // «список картинок поста — целое» (#492, #526) запрещает.
+    db.posts = [
+      {
+        id: 5,
+        _status: 'draft',
+        date: '2026-11-20T08:00:00.000Z',
+        section: { id: 2 },
+        cover: { id: 11 },
+        gallery: [{ id: 11 }, { id: 12 }],
+        content: {
+          root: {
+            type: 'root',
+            children: [
+              { type: 'paragraph', children: [{ type: 'text', text: 'Прежний текст' }] },
+              { type: 'upload', relationTo: 'media', value: 12 },
+            ],
+          },
+        },
+        source: { vkPostId: '-1_2' },
+      },
+    ]
+    // Вторая картинка не приезжает: ссылка протухла → план «оставить».
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        if (String(url).includes('prohukha')) throw new Error('HTTP 404')
+        return new Response(Buffer.from([1, 2, 3]), {
+          headers: { 'content-type': 'image/jpeg' },
+        })
+      }),
+    )
+
+    // Доставка без ТЕКСТА (заголовок есть — иначе доставка отвергнута).
+    const res = await deliver({
+      vkPostId: '-1_2',
+      sourceUrl: 'https://vk.com/wall-1_2',
+      title: 'Заголовок',
+      images: ['https://cdn.test/a.jpg', 'https://cdn.test/prohukha.jpg'],
+    })
+    expect(res.status).toBe(200)
+
+    const data = update.mock.calls[0][0].data
+    // Содержимое не тронуто: «поле не передано» — Payload берёт прежнее.
+    expect(data.content).toBeUndefined()
+    // Файл прежней картинки ТЕКСТА остаётся: она ещё показывается.
+    const deletedIds = remove.mock.calls.map(([args]) => (args as { id: number }).id)
+    expect(deletedIds).not.toContain(12)
+  })
+
+  it('отказ записи поста — внятный ответ, и файлы доставки не осиротевают', async () => {
+    // Причина (промт КАРМАНА #1481). Запись поста была единственным местом
+    // маршрута без обработки отказа: ошибка записи уходила непойманным
+    // исключением — публичная граница отвечала «сервер сломался» без причины,
+    // новость терялась, и ни оператор, ни шлюз не видели, что произошло.
+    // Ровно тот класс, что закрыт в промте КАРМАНА #1404 для непригодной даты.
+    create.mockImplementation(async ({ collection }: { collection: string }) => {
+      if (collection === 'media') return { id: 20 }
+      throw new Error('ECONNREFUSED 127.0.0.1:5432')
+    })
+
+    const res = await deliver({ ...validPost, images: ['https://cdn.test/a.jpg'] })
+    expect(res.status).toBe(500)
+    // Причина — в журнале (оператор её видит), а не в ответе (детали наружу не
+    // выдаём).
+    expect(logger.error).toHaveBeenCalled()
+    const body = (await res.json()) as { error?: string }
+    expect(body.error).toBe('post write failed')
+    expect(JSON.stringify(body)).not.toContain('ECONNREFUSED')
+    // Файл доставки освобождён: пост не записан, на файл никто не ссылается.
+    const deletedIds = remove.mock.calls.map(([args]) => (args as { id: number }).id)
+    expect(deletedIds).toContain(20)
+  })
+
+  it('отказ валидации при записи — 400, а не «сервер сломался»', async () => {
+    create.mockImplementation(async ({ collection }: { collection: string }) => {
+      if (collection === 'media') return { id: 20 }
+      const error = new Error('Invalid date: 2026-13-45') as Error & { status?: number }
+      error.status = 400
+      throw error
+    })
+
+    const res = await deliver({ ...validPost, images: ['https://cdn.test/a.jpg'] })
+    expect(res.status).toBe(400)
+    const body = (await res.json()) as { error?: string }
+    expect(body.error).toBe('post rejected by validation')
+  })
+
   it('полная доставка: список картинок поста заменяется целиком', async () => {
     db.posts = [
       {
