@@ -48,7 +48,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash \"${CLAUDE_PROJECT_DIR}/.claude/scripts/session_start.sh\""
+            "command": "\"C:\\Program Files\\Git\\bin\\bash.exe\" \"${CLAUDE_PROJECT_DIR}/.claude/scripts/session_start.sh\""
           }
         ]
       }
