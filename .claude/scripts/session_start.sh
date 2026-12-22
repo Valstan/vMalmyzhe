@@ -2,8 +2,11 @@
 # SessionStart hook (D-066, pool #268): печатает состояние git и handoff при открытии
 # сессии, чтобы агент стартовал в контексте без ритуала чтения. Только чтение, без сети:
 # синхронизацию с origin делает /start шаг 1, хук её не подменяет.
-# Вызов: bash .claude/scripts/session_start.sh   (из .claude/settings.json → hooks.SessionStart)
-cd "$(dirname "$0")/../.." || exit 0
+# Вызов: хук .claude/settings.json (hooks.SessionStart) в своей shell-форме —
+# Git Bash на Windows, sh на macOS/Linux — делает `. "${CLAUDE_PROJECT_DIR}/.claude/scripts/session_start.sh"`.
+# Голого `bash` не зовём: на Windows машине владельца он резолвится в лаунчер WSL
+# (C:\Windows\System32\bash.exe) и открывает окно консоли. Вручную: sh .claude/scripts/session_start.sh
+cd "${CLAUDE_PROJECT_DIR:-$(dirname "$0")/../..}" || exit 0
 
 echo "=== vMalmyzhe · SessionStart · $(date +%F) ==="
 git status -sb 2>/dev/null | head -5
