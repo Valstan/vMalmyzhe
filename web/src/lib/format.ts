@@ -51,18 +51,29 @@ export type PostDateLike = {
 export const postVisibleDate = (post: PostDateLike): string | null =>
   post.date || post.publishedAt || null
 
+// Форматтеры создаются один раз на модуль: `toLocaleDateString` строит
+// `Intl.DateTimeFormat` на каждый вызов, а дата форматируется на каждой
+// карточке ленты (20 на страницу). Вывод тот же.
+const DATE_FORMAT = new Intl.DateTimeFormat('ru-RU', {
+  day: 'numeric',
+  month: 'long',
+  year: 'numeric',
+  timeZone: POST_TIME_ZONE,
+})
+const ISO_DATE_FORMAT = new Intl.DateTimeFormat('en-US', {
+  timeZone: POST_TIME_ZONE,
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+})
+
 // Форматирование даты новости/страницы в русском виде. Возвращает пустую строку
 // для пустого/некорректного значения.
 export function formatPostDate(value?: string | null): string {
   if (!value) return ''
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return ''
-  return d.toLocaleDateString('ru-RU', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    timeZone: POST_TIME_ZONE,
-  })
+  return DATE_FORMAT.format(d)
 }
 
 // Дата новости в виде «ГГГГ-ММ-ДД» — по тому же правилу (Москва).
@@ -75,12 +86,7 @@ export function postDateIso(value?: string | null): string {
   if (!value) return ''
   const d = new Date(value)
   if (Number.isNaN(d.getTime())) return ''
-  const parts = new Intl.DateTimeFormat('en-US', {
-    timeZone: POST_TIME_ZONE,
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-  }).formatToParts(d)
+  const parts = ISO_DATE_FORMAT.formatToParts(d)
   const get = (type: 'year' | 'month' | 'day'): string =>
     parts.find((p) => p.type === type)?.value ?? ''
   return `${get('year')}-${get('month')}-${get('day')}`
