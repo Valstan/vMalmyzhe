@@ -9,8 +9,12 @@ import { readBanners, type BannerDoc, type BannerZone } from './banners'
 
 // Данные портала (M1): рубрики, активные баннеры, выборки постов.
 // Все функции мягко деградируют ([]/null) — сбой одной секции не роняет страницу
-// (паттерн withRetry, см. комментарий в withRetry.ts). Detail-выборка поста —
-// в PostView (там сбой должен кидать, а не давать ложный 404).
+// (паттерн withRetry, см. комментарий в withRetry.ts).
+//
+// Чтение detail-документа по slug (рубрика, новость, страница) обёрнуто в
+// `cache` из React: за один серверный рендер Next зовёт чтение дважды — из
+// `generateMetadata` и из тела страницы — и `cache` сводит это к одному
+// запросу. Вне рендера (юнит-тесты) `cache` просто вызывает функцию.
 
 export type { SectionDoc }
 export type { BannerDoc, BannerZone }
@@ -77,10 +81,6 @@ export const getSectionBySlug = cache(async (slug: string): Promise<SectionDoc |
   //
   // «Рубрики нет» — это null (запрос прошёл, документ не найден); «не
   // прочиталось» — ошибка, и её решает вызывающий код.
-  //
-  // `cache` (React) — один запрос на рендер: страница рубрики читает её дважды
-  // за запрос — в `generateMetadata` (`getSectionMeta`) и в теле (`NewsView`).
-  // Вне рендера (юнит-тесты) `cache` просто вызывает функцию, поведение прежнее.
   return withRetry(async () => {
     const payload = await getPayload({ config })
     const res = await payload.find({
@@ -128,29 +128,29 @@ export async function getBanners(zone: BannerZone): Promise<BannerDoc[]> {
  * Опубликованный документ коллекции по slug — для detail-страниц новости и
  * статической страницы.
  *
- * Одно место на портал: `PostView.tsx::getPost` и `PageView.tsx::getPage` были
- * двумя одинаковыми функциями (`payload.find` по slug, `_status: published`,
- * глубина 1, одна запись). Глубина 1 здесь — правило, а не украшение: при ней
- * Payload наполняет upload-узлы lexical, и картинка в тексте не пропадает
- * молча (промт КАРМАНА #1240, `docs/brain/sessions/`).
+ * Одно место на портал: новость (`_views/PostView.tsx`) и статическая
+ * страница (`_views/PageView.tsx`) берут документ отсюда — прежде у каждой
+ * была своя одинаковая функция (`getPost`/`getPage`: `payload.find` по slug,
+ * `_status: published`, глубина 1, одна запись). Глубина 1 здесь — правило,
+ * а не украшение: при ней Payload наполняет upload-узлы lexical, и картинка
+ * в тексте не пропадает молча (промт КАРМАНА #1240, `docs/brain/sessions/`).
  *
  * Сбой чтения ПРОБРАСЫВАЕТСЯ (detail-страница: не кэшируем ложный 404).
  * «Документа нет» — это null (запрос прошёл, документ не найден).
  */
-export const findPublishedBySlug = async <T>(
-  collection: 'posts' | 'pages',
-  slug: string,
-): Promise<T | null> =>
-  withRetry(async () => {
-    const payload = await getPayload({ config })
-    const res = await payload.find({
-      collection,
-      where: { slug: { equals: slug }, _status: { equals: 'published' } },
-      depth: 1,
-      limit: 1,
-    })
-    return (res.docs[0] as T | undefined) ?? null
-  })
+export const findPublishedBySlug = cache(
+  async <T>(collection: 'posts' | 'pages', slug: string): Promise<T | null> =>
+    withRetry(async () => {
+      const payload = await getPayload({ config })
+      const res = await payload.find({
+        collection,
+        where: { slug: { equals: slug }, _status: { equals: 'published' } },
+        depth: 1,
+        limit: 1,
+      })
+      return (res.docs[0] as T | undefined) ?? null
+    }),
+)
 
 export async function findPosts({
   sectionId,

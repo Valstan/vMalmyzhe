@@ -2,7 +2,6 @@
 import type { Metadata } from 'next'
 import Image from 'next/image'
 import { notFound } from 'next/navigation'
-import { cache } from 'react'
 
 import { jsonLdHtml } from '../../../lib/jsonLd'
 import { extractText, metaDescription } from '../../../lib/lexicalText'
@@ -32,12 +31,6 @@ type PostDoc = {
   source?: { vkPostId?: string | null; sourceUrl?: string | null } | null
 }
 
-// Чтение новости по slug — общее правило `lib/portal.ts::findPublishedBySlug`
-// (прежде здесь была своя копия). `cache` (React) — один запрос на рендер:
-// `generateMetadata` (`postMeta`) и тело (`PostView`) читают один и тот же
-// пост. Вне рендера (юнит-тесты) `cache` просто вызывает функцию.
-const getPost = cache((slug: string) => findPublishedBySlug<PostDoc>('posts', slug))
-
 // Есть ли картинки, встроенные в текст (upload-узлы)? Новые посты (с 05.08)
 // ingest кладёт фото внутрь текста; старые — только в gallery скопом в конце.
 //
@@ -52,7 +45,7 @@ export async function postMeta(slug: string): Promise<Metadata> {
     // «такой новости нет», а не падение страницы (раньше был 500).
     const decoded = decodeSlugParam(slug)
     if (!decoded) return {}
-    const post = await getPost(decoded)
+    const post = await findPublishedBySlug<PostDoc>('posts', decoded)
     if (!post) return {}
     const cover = typeof post.cover === 'object' && post.cover ? (post.cover as MediaDoc) : null
     const description = metaDescription(post.content)
@@ -80,7 +73,7 @@ export async function PostView({ slug }: { slug: string }) {
   // бросает URIError на '%' и '%zz').
   const decoded = decodeSlugParam(slug)
   if (!decoded) notFound()
-  const post = await getPost(decoded)
+  const post = await findPublishedBySlug<PostDoc>('posts', decoded)
   if (!post) notFound()
 
   const cover = typeof post.cover === 'object' && post.cover ? (post.cover as MediaDoc) : null

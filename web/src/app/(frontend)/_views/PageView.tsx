@@ -1,6 +1,5 @@
 import type { Metadata } from 'next'
 import { notFound } from 'next/navigation'
-import { cache } from 'react'
 
 import { SITE_NAME } from '../../../lib/site'
 import { pagePath } from '../../../lib/postPaths'
@@ -15,13 +14,6 @@ type PageDoc = {
   content?: unknown
 }
 
-// Чтение страницы по slug — общее правило `lib/portal.ts::findPublishedBySlug`
-// (глубина 1 там: при ней наполняются картинки в тексте, промт КАРМАНА #1240;
-// прежде здесь была своя копия правила). `cache` (React) — один запрос на
-// рендер: `generateMetadata` (`pageMeta`) и тело (`PageView`) читают одну и ту
-// же страницу. Вне рендера (юнит-тесты) `cache` просто вызывает функцию.
-const getPage = cache((slug: string) => findPublishedBySlug<PageDoc>('pages', slug))
-
 export async function pageMeta(slug: string): Promise<Metadata> {
   try {
     // Сегмент пути приходит percent-экранированным, и декодировать его надо
@@ -32,7 +24,7 @@ export async function pageMeta(slug: string): Promise<Metadata> {
     // экранировка — «такой страницы нет», а не падение (раньше был 500).
     const decoded = decodeSlugParam(slug)
     if (!decoded) return {}
-    const page = await getPage(decoded)
+    const page = await findPublishedBySlug<PageDoc>('pages', decoded)
     if (!page) return {}
     // Description из первого абзаца — иначе страница наследует общий SITE_DESC
     // и Вебмастер видит дубли (замечание 29.09, D-088 п.3). Пусто — явный
@@ -56,7 +48,7 @@ export async function PageView({ slug }: { slug: string }) {
   // отсутствие → notFound().
   const decoded = decodeSlugParam(slug)
   if (!decoded) notFound()
-  const page = await getPage(decoded)
+  const page = await findPublishedBySlug<PageDoc>('pages', decoded)
   if (!page) notFound()
 
   return (
