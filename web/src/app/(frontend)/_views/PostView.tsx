@@ -1,23 +1,22 @@
 /* eslint-disable @next/next/no-img-element */
 import type { Metadata } from 'next'
 import Image from 'next/image'
-import config from '@payload-config'
-import { getPayload } from 'payload'
 import { notFound } from 'next/navigation'
+import { cache } from 'react'
 
 import { jsonLdHtml } from '../../../lib/jsonLd'
 import { extractText, metaDescription } from '../../../lib/lexicalText'
 import { safeHref } from '../../../lib/redirectTarget'
 import { SITE_NAME, SITE_URL } from '../../../lib/site'
 import { decodeSlugParam } from '../../../lib/slugParam'
-import { degraded, withRetry } from '../../../lib/withRetry'
+import { degraded } from '../../../lib/withRetry'
 import { hasInlineMedia } from '../../../lib/ingest'
 import { postPath, postUrl } from '../../../lib/postPaths'
 import { RichText } from '../../../lib/RichText'
 import { PostGallery } from '../components/PostGallery'
 import { PostMeta } from '../components/PostMeta'
 import { postVisibleDate } from '../../../lib/format'
-import type { MediaDoc, SectionDoc } from '../../../lib/portal'
+import { findPublishedBySlug, type MediaDoc, type SectionDoc } from '../../../lib/portal'
 
 type PostDoc = {
   title?: string | null
@@ -33,18 +32,11 @@ type PostDoc = {
   source?: { vkPostId?: string | null; sourceUrl?: string | null } | null
 }
 
-async function getPost(slug: string): Promise<PostDoc | null> {
-  return withRetry(async () => {
-    const payload = await getPayload({ config })
-    const res = await payload.find({
-      collection: 'posts',
-      where: { slug: { equals: slug }, _status: { equals: 'published' } },
-      depth: 1,
-      limit: 1,
-    })
-    return (res.docs[0] as PostDoc | undefined) ?? null
-  })
-}
+// Чтение новости по slug — общее правило `lib/portal.ts::findPublishedBySlug`
+// (прежде здесь была своя копия). `cache` (React) — один запрос на рендер:
+// `generateMetadata` (`postMeta`) и тело (`PostView`) читают один и тот же
+// пост. Вне рендера (юнит-тесты) `cache` просто вызывает функцию.
+const getPost = cache((slug: string) => findPublishedBySlug<PostDoc>('posts', slug))
 
 // Есть ли картинки, встроенные в текст (upload-узлы)? Новые посты (с 05.08)
 // ingest кладёт фото внутрь текста; старые — только в gallery скопом в конце.

@@ -1,5 +1,6 @@
 import config from '@payload-config'
 import { getPayload, type Where } from 'payload'
+import { cache } from 'react'
 
 import { degraded, withRetry } from './withRetry'
 import { postsSearchWhere } from './likePattern'
@@ -67,7 +68,7 @@ export async function getSections(): Promise<SectionDoc[]> {
   }
 }
 
-export async function getSectionBySlug(slug: string): Promise<SectionDoc | null> {
+export const getSectionBySlug = cache(async (slug: string): Promise<SectionDoc | null> => {
   // Сбой чтения ПРОБРАСЫВАЕТСЯ — правило «на detail-странице сбой кидает, а
   // не даёт ложный 404» (lib/withRetry.ts). Раньше здесь стоял
   // `degraded(...) → null`, и страница рубрики трактовала null как «рубрики
@@ -76,6 +77,10 @@ export async function getSectionBySlug(slug: string): Promise<SectionDoc | null>
   //
   // «Рубрики нет» — это null (запрос прошёл, документ не найден); «не
   // прочиталось» — ошибка, и её решает вызывающий код.
+  //
+  // `cache` (React) — один запрос на рендер: страница рубрики читает её дважды
+  // за запрос — в `generateMetadata` (`getSectionMeta`) и в теле (`NewsView`).
+  // Вне рендера (юнит-тесты) `cache` просто вызывает функцию, поведение прежнее.
   return withRetry(async () => {
     const payload = await getPayload({ config })
     const res = await payload.find({
@@ -86,7 +91,7 @@ export async function getSectionBySlug(slug: string): Promise<SectionDoc | null>
     })
     return (res.docs[0] as SectionDoc | undefined) ?? null
   })
-}
+})
 
 // Рубрика для МЕТАДАННЫХ: сбой чтения — пустые метаданные, а не падение
 // страницы. Метаданные не обязаны знать про рубрику, но страница обязана
@@ -118,6 +123,34 @@ export async function getBanners(zone: BannerZone): Promise<BannerDoc[]> {
     return degraded('portal/getBanners', [], err)
   }
 }
+
+/**
+ * Опубликованный документ коллекции по slug — для detail-страниц новости и
+ * статической страницы.
+ *
+ * Одно место на портал: `PostView.tsx::getPost` и `PageView.tsx::getPage` были
+ * двумя одинаковыми функциями (`payload.find` по slug, `_status: published`,
+ * глубина 1, одна запись). Глубина 1 здесь — правило, а не украшение: при ней
+ * Payload наполняет upload-узлы lexical, и картинка в тексте не пропадает
+ * молча (промт КАРМАНА #1240, `docs/brain/sessions/`).
+ *
+ * Сбой чтения ПРОБРАСЫВАЕТСЯ (detail-страница: не кэшируем ложный 404).
+ * «Документа нет» — это null (запрос прошёл, документ не найден).
+ */
+export const findPublishedBySlug = async <T>(
+  collection: 'posts' | 'pages',
+  slug: string,
+): Promise<T | null> =>
+  withRetry(async () => {
+    const payload = await getPayload({ config })
+    const res = await payload.find({
+      collection,
+      where: { slug: { equals: slug }, _status: { equals: 'published' } },
+      depth: 1,
+      limit: 1,
+    })
+    return (res.docs[0] as T | undefined) ?? null
+  })
 
 export async function findPosts({
   sectionId,
